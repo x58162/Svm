@@ -273,6 +273,8 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
 
+        SvmVmcbReportGuestState(context->Vmcb);
+
         if ((((ULONG_PTR)context->Vmcb) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
             (((ULONG64)context->VmcbPhysicalAddress.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
             (((ULONG_PTR)context->Hsave) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
