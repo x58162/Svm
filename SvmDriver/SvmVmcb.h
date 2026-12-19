@@ -128,7 +128,7 @@ typedef struct _SVM_VMCB_STATE_SAVE_AREA
     ULONG64 LastExceptionFrom;          // 0x288
     ULONG64 LastExceptionTo;            // 0x290
     ULONG64 DebugExtensionConfig;       // 0x298
-    UCHAR Reserved299[0x47];            // 0x299 - 0x2DF
+    UCHAR Reserved2A0[0x40];            // 0x2A0 - 0x2DF
     ULONG64 SpeculationControl;         // 0x2E0
     UCHAR Reserved2E8[0x388];           // 0x2E8 - 0x66F
     UCHAR LbrStack[0x100];              // 0x670 - 0x76F
