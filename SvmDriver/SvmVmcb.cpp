@@ -127,6 +127,24 @@ SvmVmcbVerifyLayout(
 
 
 static BOOLEAN
+SvmAreBytesValue(
+    _In_reads_bytes_(Length) const UCHAR* Buffer,
+    _In_ SIZE_T Length,
+    _In_ UCHAR Value
+    )
+{
+    if (Buffer == nullptr)
+        return FALSE;
+
+    for (SIZE_T i = 0; i < Length; ++i)
+    {
+        if (Buffer[i] != Value)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+static BOOLEAN
 SvmIsZeroBytes(
     _In_reads_bytes_(Length) const UCHAR* Buffer,
     _In_ SIZE_T Length
@@ -168,11 +186,13 @@ SvmPermissionMapsInitialize(
 
     const PUCHAR iopmBytes = static_cast<PUCHAR>(Iopm);
     const PUCHAR msrpmBytes = static_cast<PUCHAR>(Msrpm);
-    if (iopmBytes[0] != 0xFF || iopmBytes[0x1FFF] != 0xFF ||
-        iopmBytes[0x2000] != 0x07 || iopmBytes[0x2001] != 0 ||
-        msrpmBytes[0] != 0xFF ||
-        msrpmBytes[SVM_MSRPM_VALID_BYTES - 1] != 0xFF ||
-        msrpmBytes[SVM_MSRPM_VALID_BYTES] != 0)
+    if (!SvmAreBytesValue(iopmBytes, 0x2000, 0xFF) ||
+        iopmBytes[0x2000] != 0x07 ||
+        !SvmIsZeroBytes(iopmBytes + SVM_IOPM_VALID_BYTES,
+            SVM_IOPM_SIZE - SVM_IOPM_VALID_BYTES) ||
+        !SvmAreBytesValue(msrpmBytes, SVM_MSRPM_VALID_BYTES, 0xFF) ||
+        !SvmIsZeroBytes(msrpmBytes + SVM_MSRPM_VALID_BYTES,
+            SVM_MSRPM_SIZE - SVM_MSRPM_VALID_BYTES))
         return STATUS_DATA_ERROR;
 
     DbgPrint("[SVM] IOPM initialized: all 65539 valid port bits intercept; padding zero\\n");
