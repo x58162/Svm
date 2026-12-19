@@ -11,6 +11,8 @@
 #define SVM_DEVICE_NAME      L"\\Device\\SvmDriver"
 #define SVM_SYMBOLIC_NAME    L"\\DosDevices\\SvmDriver"
 #define SVM_USER_DEVICE_PATH L"\\\\.\\SvmDriver"
+// Backward-compatible name used by the earlier communicator source.
+#define SVM_DEVICE_PATH SVM_USER_DEVICE_PATH
 
 #define SVM_MAX_PROCESSORS 256
 
