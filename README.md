@@ -40,3 +40,24 @@ frees it, and retrieves the final status.
 Use only an isolated test VM with an appropriately test-signed driver. Configure
 a restrictive device ACL before using this sample outside a disposable lab.
 The sample does not expose kernel virtual or physical addresses to user mode.
+
+## Syncing the latest repository changes in Visual Studio
+
+If Visual Studio does not show a newly committed change:
+
+1. Open **Git > Fetch** to refresh the remote branch information.
+2. Open **Git > Pull** to bring the latest commits into the checked-out local branch.
+3. Confirm the current branch is `master` (the repository default branch).
+4. In **Git Repository**, check that the latest commit message appears in the history.
+5. If the project was cloned before the new source files were added, use **Git > Pull** first, then add any newly tracked source files to the appropriate Visual Studio project if they are not already included.
+
+You can also verify from a terminal in the repository directory:
+
+```powershell
+git status
+git fetch origin
+git pull origin master
+git log -1 --oneline
+```
+
+A successful pull updates the local Git working tree; it does not automatically rebuild the driver or console application. Rebuild the x64 configurations after syncing.
