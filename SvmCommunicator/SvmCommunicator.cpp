@@ -1,17 +1,111 @@
-
 #include <Windows.h>
 #include <cstdio>
+#include <iostream>
 #include "..\\include\\SvmShared.h"
+
+static void PrintStatus(const SVM_STATUS& status)
+{
+    printf("\n========== SVM STATUS ==========\n");
+    printf("Version            : %lu\n", status.Version);
+    printf("Processor Count    : %lu\n", status.ProcessorCount);
+    printf("Diagnostic Complete: %s\n",
+        status.DiagnosticSuccess ? "YES" : "NO");
+    printf("Driver Loaded      : %s\n",
+        (status.Flags & SVM_FLAG_DRIVER_LOADED) ? "YES" : "NO");
+    printf("VMCB Allocated     : %s\n",
+        (status.Flags & SVM_FLAG_VMCB_ALLOCATED) ? "YES" : "NO");
+    printf("VMCB Aligned       : %s\n",
+        (status.Flags & SVM_FLAG_VMCB_ALIGNED) ? "YES" : "NO");
+    printf("VMCB Size          : 0x%lX\n", status.VmcbSize);
+    printf("VMCB Alignment     : 0x%lX\n", status.VmcbAlignment);
+
+    for (ULONG i = 0; i < status.ProcessorCount &&
+         i < SVM_MAX_PROCESSORS; ++i)
+    {
+        const SVM_CPU_STATUS* cpu = &status.Cpu[i];
+
+        printf("\n----------------------------------------\n");
+        printf("CPU Index          : %lu\n", i);
+        printf("Group              : %u\n", cpu->Group);
+        printf("Number             : %u\n", cpu->Number);
+        printf("SVM Supported      : %s\n",
+            cpu->SvmSupported ? "YES" : "NO");
+        printf("SVM Revision       : %lu\n", cpu->SvmRevision);
+        printf("Max ASID           : %lu\n", cpu->MaxAsid);
+        printf("NPT Supported      : %s\n",
+            cpu->NptSupported ? "YES" : "NO");
+        printf("NRIPS Supported    : %s\n",
+            cpu->NripsSupported ? "YES" : "NO");
+
+        if (cpu->MsrReadSuccess)
+        {
+            printf("EFER               : 0x%llX\n", cpu->Efer);
+            printf("EFER.SVME          : %s\n",
+                (cpu->Efer & (1ULL << 12)) ? "ENABLED" : "DISABLED");
+            printf("VM_CR              : 0x%llX\n", cpu->VmCr);
+            printf("SVMDIS             : %s\n",
+                (cpu->VmCr & (1ULL << 4)) ? "BLOCKED" : "ALLOWED");
+            printf("LOCK               : %s\n",
+                (cpu->VmCr & (1ULL << 3)) ? "LOCKED" : "UNLOCKED");
+        }
+        else
+        {
+            printf("MSR Read           : FAILED\n");
+        }
+    }
+
+    printf("\n================================\n");
+}
+
+static bool SendRequest(
+    HANDLE device,
+    DWORD controlCode,
+    const char* requestName,
+    SVM_STATUS& status)
+{
+    DWORD bytesReturned = 0;
+    ZeroMemory(&status, sizeof(status));
+
+    BOOL ok = DeviceIoControl(
+        device,
+        controlCode,
+        nullptr,
+        0,
+        &status,
+        sizeof(status),
+        &bytesReturned,
+        nullptr
+    );
+
+    if (!ok)
+    {
+        printf("[FAIL] %s. Win32 error: %lu\n",
+            requestName, GetLastError());
+        return false;
+    }
+
+    if (bytesReturned != sizeof(status))
+    {
+        printf("[FAIL] %s. Unexpected response size: %lu (expected %zu)\n",
+            requestName, bytesReturned, sizeof(status));
+        return false;
+    }
+
+    printf("[OK] %s. Received %lu bytes\n",
+        requestName, bytesReturned);
+    PrintStatus(status);
+    return true;
+}
 
 int main()
 {
     printf("========================================\n");
-    printf("       AMD SVM ALL CPU DIAGNOSTIC\n");
-    printf("========================================\n\n");
+    printf("       AMD SVM COMMUNICATOR\n");
+    printf("========================================\n");
 
     HANDLE hDevice = CreateFileW(
-        SVM_DEVICE_PATH,
-        GENERIC_READ,
+        SVM_USER_DEVICE_PATH,
+        GENERIC_READ | GENERIC_WRITE,
         0,
         nullptr,
         OPEN_EXISTING,
@@ -21,104 +115,48 @@ int main()
 
     if (hDevice == INVALID_HANDLE_VALUE)
     {
-        printf("[!] CreateFile failed: %lu\n",
+        printf("[FAIL] Cannot connect to SvmDriver. Error: %lu\n",
             GetLastError());
-
         return 1;
     }
 
-    printf("[+] Connected to SvmDriver\n\n");
+    printf("[OK] Connected to SvmDriver\n");
 
     SVM_STATUS status = {};
+    bool success = SendRequest(
+        hDevice, IOCTL_SVM_GET_STATUS, "GET STATUS", status);
 
-    DWORD bytesReturned = 0;
-
-    BOOL result = DeviceIoControl(
-        hDevice,
-        IOCTL_SVM_GET_STATUS,
-        nullptr,
-        0,
-        &status,
-        sizeof(status),
-        &bytesReturned,
-        nullptr
-    );
-
-    if (!result)
+    if (success)
     {
-        printf("[!] DeviceIoControl failed: %lu\n",
-            GetLastError());
-
-        CloseHandle(hDevice);
-        return 1;
+        success = SendRequest(
+            hDevice, IOCTL_SVM_ALLOCATE_VMCB, "ALLOCATE VMCB", status);
     }
 
-    printf("[+] Received %lu bytes\n", bytesReturned);
-
-    printf("[+] Processor Count: %lu\n",
-        status.ProcessorCount);
-
-    printf("[+] Diagnostic Complete: %s\n\n",
-        status.DiagnosticSuccess ? "YES" : "NO");
-
-    for (ULONG i = 0; i < status.ProcessorCount; i++)
+    if (success)
     {
-        SVM_CPU_STATUS* cpu = &status.Cpu[i];
-
-        printf("----------------------------------------\n");
-
-        printf("CPU Index          : %lu\n", i);
-
-        printf("Group              : %lu\n", cpu->Group);
-
-        printf("Number             : %lu\n", cpu->Number);
-
-        printf("SVM Supported      : %s\n",
-            cpu->SvmSupported ? "YES" : "NO");
-
-        printf("SVM Revision       : %lu\n",
-            cpu->SvmRevision);
-
-        printf("Max ASID           : %lu\n",
-            cpu->MaxAsid);
-
-        printf("NPT Supported      : %s\n",
-            cpu->NptSupported ? "YES" : "NO");
-
-        printf("NRIPS Supported    : %s\n",
-            cpu->NripsSupported ? "YES" : "NO");
-
-        if (cpu->MsrReadSuccess)
-        {
-            printf("EFER               : 0x%llX\n",
-                cpu->Efer);
-
-            printf("EFER.SVME          : %s\n",
-                (cpu->Efer & (1ULL << 12))
-                ? "ENABLED" : "DISABLED");
-
-            printf("VM_CR              : 0x%llX\n",
-                cpu->VmCr);
-
-            printf("SVMDIS             : %s\n",
-                (cpu->VmCr & (1ULL << 4))
-                ? "BLOCKED" : "ALLOWED");
-
-            printf("LOCK               : %s\n",
-                (cpu->VmCr & (1ULL << 3))
-                ? "LOCKED" : "UNLOCKED");
-        }
-        else
-        {
-            printf("MSR Read           : FAILED\n");
-        }
+        success = SendRequest(
+            hDevice, IOCTL_SVM_GET_STATUS, "VERIFY VMCB", status);
     }
 
-    printf("\n========================================\n");
-    printf("       DIAGNOSTIC FINISHED\n");
-    printf("========================================\n");
+    if (success)
+    {
+        success = SendRequest(
+            hDevice, IOCTL_SVM_FREE_VMCB, "FREE VMCB", status);
+    }
+
+    if (success)
+    {
+        success = SendRequest(
+            hDevice, IOCTL_SVM_GET_STATUS, "FINAL STATUS", status);
+    }
 
     CloseHandle(hDevice);
 
-    return 0;
+    printf("\n========================================\n");
+    printf("%s\n", success ? "       TEST COMPLETED" : "       TEST FAILED");
+    printf("========================================\n");
+    printf("Press Enter to exit...");
+    std::cin.get();
+
+    return success ? 0 : 1;
 }
