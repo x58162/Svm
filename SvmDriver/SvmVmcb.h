@@ -199,6 +199,15 @@ SvmVmcbVerifyLayout(
     );
 
 _IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmVmcbValidatePreparation(
+    _In_ PSVM_VMCB Vmcb,
+    _In_ PHYSICAL_ADDRESS VmcbPhysicalAddress,
+    _In_ PVOID Hsave,
+    _In_ PHYSICAL_ADDRESS HsavePhysicalAddress
+    );
+
+_IRQL_requires_(PASSIVE_LEVEL)
 VOID
 SvmVmcbFree(
     _In_opt_ PSVM_VMCB Vmcb
