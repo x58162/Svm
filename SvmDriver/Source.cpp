@@ -259,6 +259,20 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
 
+        status = SvmVmcbValidatePreparation(
+            context->Vmcb,
+            context->VmcbPhysicalAddress,
+            context->Hsave,
+            context->HsavePhysicalAddress
+        );
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] VMCB preparation check failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+
         if ((((ULONG_PTR)context->Vmcb) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
             (((ULONG64)context->VmcbPhysicalAddress.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
             (((ULONG_PTR)context->Hsave) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
