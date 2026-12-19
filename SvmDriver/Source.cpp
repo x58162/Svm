@@ -285,6 +285,21 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
 
+        status = SvmVmcbConnectPermissionMaps(
+            context->Vmcb,
+            context->Iopm,
+            context->IopmPhysicalAddress,
+            context->Msrpm,
+            context->MsrpmPhysicalAddress
+        );
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] Permission-map connection failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+
         status = SvmVmcbValidatePreparation(
             context->Vmcb,
             context->VmcbPhysicalAddress,
