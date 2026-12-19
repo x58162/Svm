@@ -196,6 +196,12 @@ static NTSTATUS DispatchDeviceControl(
         goto Complete;
     }
 
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+    {
+        status = STATUS_INVALID_DEVICE_STATE;
+        goto Complete;
+    }
+
     status = KeWaitForSingleObject(
         &g_VmcbMutex,
         Executive,
