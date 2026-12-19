@@ -200,6 +200,16 @@ SvmVmcbVerifyLayout(
 
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS
+SvmVmcbConnectPermissionMaps(
+    _Inout_ PSVM_VMCB Vmcb,
+    _In_ PVOID Iopm,
+    _In_ PHYSICAL_ADDRESS IopmPhysicalAddress,
+    _In_ PVOID Msrpm,
+    _In_ PHYSICAL_ADDRESS MsrpmPhysicalAddress
+    );
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
 SvmVmcbValidatePreparation(
     _In_ PSVM_VMCB Vmcb,
     _In_ PHYSICAL_ADDRESS VmcbPhysicalAddress,
