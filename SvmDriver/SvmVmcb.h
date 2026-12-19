@@ -128,12 +128,22 @@ typedef struct _SVM_VMCB_STATE_SAVE_AREA
     ULONG64 LastExceptionFrom;          // 0x288
     ULONG64 LastExceptionTo;            // 0x290
     ULONG64 DebugExtensionConfig;       // 0x298
-    UCHAR Reserved2A0[0x40];             // 0x2A0 - 0x2DF
+    UCHAR Reserved299[0x47];            // 0x299 - 0x2DF
     ULONG64 SpeculationControl;         // 0x2E0
-    UCHAR Reserved2E8[0x388];            // 0x2E8 - 0x66F
-    UCHAR LbrStack[0x100];               // 0x670 - 0x76F
+    UCHAR Reserved2E8[0x388];           // 0x2E8 - 0x66F
+    UCHAR LbrStack[0x100];              // 0x670 - 0x76F
     ULONG64 LbrSelect;                  // 0x770
-    UCHAR Reserved778[0x488];            // 0x778 - 0xBFF
+    ULONG64 IbsFetchCtl;                // 0x778
+    ULONG64 IbsFetchLinAddr;            // 0x780
+    ULONG64 IbsOpCtl;                   // 0x788
+    ULONG64 IbsOpRip;                   // 0x790
+    ULONG64 IbsOpData;                  // 0x798
+    ULONG64 IbsOpData2;                 // 0x7A0
+    ULONG64 IbsOpData3;                 // 0x7A8
+    ULONG64 IbsDcLinAddr;               // 0x7B0
+    ULONG64 BpIbsTgtRip;                // 0x7B8
+    ULONG64 IbsExtdCtl;                 // 0x7C0
+    UCHAR Reserved7C8[0x438];           // 0x7C8 - 0xBFF
 } SVM_VMCB_STATE_SAVE_AREA, *PSVM_VMCB_STATE_SAVE_AREA;
 
 C_ASSERT(sizeof(SVM_VMCB_STATE_SAVE_AREA) == 0xC00);
@@ -147,6 +157,9 @@ C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, Pat) == 0x268);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, SpeculationControl) == 0x2E0);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, LbrStack) == 0x670);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, LbrSelect) == 0x770);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, IbsFetchCtl) == 0x778);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, IbsExtdCtl) == 0x7C0);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, Reserved7C8) == 0x7C8);
 
 typedef struct DECLSPEC_ALIGN(0x1000) _SVM_VMCB
 {
