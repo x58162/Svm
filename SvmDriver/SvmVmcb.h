@@ -6,7 +6,7 @@
 #define SVM_VMCB_PAGE_ALIGN 0x1000
 
 //
-// AMD64 APM Volume 2, Publication 24593, Revision 3.42,
+// AMD64 APM Volume 2, Publication 24593, Revision 3.39,
 // Appendix B: Tables B-1 and B-2.
 //
 // All reserved bytes are explicitly represented so the compiler cannot
@@ -74,7 +74,7 @@ C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, ExitCode) == 0x070);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, NestedControl) == 0x090);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, NestedCr3) == 0x0B0);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, NextRip) == 0x0C8);
-C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, VmSaveAreaPointer) == 0x108);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, VmsaPointer) == 0x108);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, HostReserved3E0) == 0x3E0);
 
 typedef struct _SVM_VMCB_STATE_SAVE_AREA
