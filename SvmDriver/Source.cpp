@@ -21,6 +21,10 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     BOOLEAN VmcbVerified;
     PVOID Hsave;
     PHYSICAL_ADDRESS HsavePhysicalAddress;
+    PVOID Iopm;
+    PHYSICAL_ADDRESS IopmPhysicalAddress;
+    PVOID Msrpm;
+    PHYSICAL_ADDRESS MsrpmPhysicalAddress;
     ULONG64 OriginalEfer;
     ULONG64 OriginalVmHsavePa;
     ULONG64 VmCr;
@@ -46,6 +50,14 @@ static VOID FreeProcessorContexts()
             SvmHsaveFree(context->Hsave);
             context->Hsave = nullptr;
             context->HsavePhysicalAddress.QuadPart = 0;
+        }
+        if (context->Iopm != nullptr || context->Msrpm != nullptr)
+        {
+            SvmPermissionMapsFree(context->Iopm, context->Msrpm);
+            context->Iopm = nullptr;
+            context->IopmPhysicalAddress.QuadPart = 0;
+            context->Msrpm = nullptr;
+            context->MsrpmPhysicalAddress.QuadPart = 0;
         }
         if (context->Vmcb != nullptr)
         {
@@ -255,6 +267,20 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         if (!NT_SUCCESS(status))
         {
             DbgPrint("[SVM] HSAVE allocation failed for CPU index %lu: 0x%08X\n", i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+
+        status = SvmPermissionMapsAllocate(
+            &context->Iopm,
+            &context->IopmPhysicalAddress,
+            &context->Msrpm,
+            &context->MsrpmPhysicalAddress
+        );
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] Permission-map storage allocation failed for CPU index %lu: 0x%08X\\n",
+                i, status);
             FreeProcessorContexts();
             return status;
         }
