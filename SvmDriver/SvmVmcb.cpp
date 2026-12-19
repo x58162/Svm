@@ -219,6 +219,44 @@ SvmVmcbValidatePreparation(
     return STATUS_SUCCESS;
 }
 
+
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID
+SvmVmcbReportGuestState(
+    _In_ PSVM_VMCB Vmcb
+    )
+{
+    if (Vmcb == nullptr)
+        return;
+
+    PAGED_CODE();
+
+    // Read-only snapshot. This routine deliberately does not initialize
+    // guest registers or claim that this VMCB is ready for VMRUN.
+    DbgPrint("[SVM] Guest State snapshot (read-only; no initialization):\\n");
+    DbgPrint("[SVM]   EFER=0x%llX CR0=0x%llX CR3=0x%llX CR4=0x%llX\\n",
+        (unsigned long long)Vmcb->StateSave.Efer,
+        (unsigned long long)Vmcb->StateSave.Cr0,
+        (unsigned long long)Vmcb->StateSave.Cr3,
+        (unsigned long long)Vmcb->StateSave.Cr4);
+    DbgPrint("[SVM]   RFLAGS=0x%llX RIP=0x%llX RSP=0x%llX RAX=0x%llX\\n",
+        (unsigned long long)Vmcb->StateSave.Rflags,
+        (unsigned long long)Vmcb->StateSave.Rip,
+        (unsigned long long)Vmcb->StateSave.Rsp,
+        (unsigned long long)Vmcb->StateSave.Rax);
+    DbgPrint("[SVM]   CS selector=0x%X attributes=0x%X limit=0x%X base=0x%llX\\n",
+        Vmcb->StateSave.Cs.Selector,
+        Vmcb->StateSave.Cs.Attributes,
+        Vmcb->StateSave.Cs.Limit,
+        (unsigned long long)Vmcb->StateSave.Cs.Base);
+    DbgPrint("[SVM]   GDTR base=0x%llX limit=0x%X IDTR base=0x%llX limit=0x%X\\n",
+        (unsigned long long)Vmcb->StateSave.Gdtr.Base,
+        Vmcb->StateSave.Gdtr.Limit,
+        (unsigned long long)Vmcb->StateSave.Idtr.Base,
+        Vmcb->StateSave.Idtr.Limit);
+    DbgPrint("[SVM] Guest state remains uninitialized; VMRUN is not permitted at this stage.\\n");
+}
+
 _IRQL_requires_(PASSIVE_LEVEL)
 VOID
 SvmVmcbFree(
