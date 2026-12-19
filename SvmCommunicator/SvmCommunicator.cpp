@@ -18,6 +18,8 @@ static void PrintStatus(const SVM_STATUS& status)
         (status.Flags & SVM_FLAG_VMCB_ALIGNED) ? "YES" : "NO");
     printf("VMCB Verified      : %s\n",
         (status.Flags & SVM_FLAG_VMCB_VERIFIED) ? "YES" : "NO");
+    printf("CPU Affinity Check : %s\\n",
+        (status.Flags & SVM_FLAG_CPU_AFFINITY_VERIFIED) ? "PASS" : "NO");
     printf("HSAVE Allocated    : %s\n",
         (status.Flags & SVM_FLAG_HSAVE_ALLOCATED) ? "YES" : "NO");
     printf("HSAVE Aligned      : %s\n",
