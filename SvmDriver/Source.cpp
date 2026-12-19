@@ -79,7 +79,7 @@ static NTSTATUS VerifyCurrentProcessorAffinity(
     if (!matched)
     {
         DbgPrint(
-            "[SVM] CPU affinity mismatch: target G%u:N%u current G%u:N%u\\n",
+            "[SVM] CPU affinity mismatch: target G%u:N%u current G%u:N%u\n",
             TargetProcessor->Group,
             TargetProcessor->Number,
             currentProcessor.Group,
@@ -89,7 +89,7 @@ static NTSTATUS VerifyCurrentProcessorAffinity(
     }
 
     DbgPrint(
-        "[SVM] CPU affinity verified: target G%u:N%u current G%u:N%u\\n",
+        "[SVM] CPU affinity verified: target G%u:N%u current G%u:N%u\n",
         TargetProcessor->Group,
         TargetProcessor->Number,
         currentProcessor.Group,
@@ -115,7 +115,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         NTSTATUS status = VerifyCurrentProcessorAffinity(&context->ProcessorNumber);
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] CPU affinity verification failed for context %lu: 0x%08X\\n",
+            DbgPrint("[SVM] CPU affinity verification failed for context %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
