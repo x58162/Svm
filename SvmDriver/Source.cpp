@@ -409,6 +409,7 @@ static NTSTATUS DispatchDeviceControl(
             g_ProcessorContextCount == g_SvmStatus.ProcessorCount)
         {
             BOOLEAN allVmcbVerified = TRUE;
+            BOOLEAN allAffinityVerified = TRUE;
             BOOLEAN allAligned = TRUE;
             result->Flags |= SVM_FLAG_VMCB_ALLOCATED;
             result->Flags |= SVM_FLAG_HSAVE_ALLOCATED;
@@ -416,8 +417,10 @@ static NTSTATUS DispatchDeviceControl(
             for (ULONG i = 0; i < g_ProcessorContextCount; ++i)
             {
                 const SVM_PROCESSOR_CONTEXT* context = &g_ProcessorContexts[i];
-                if (!context->VmcbVerified || !context->AffinityVerified)
+                if (!context->VmcbVerified)
                     allVmcbVerified = FALSE;
+                if (!context->AffinityVerified)
+                    allAffinityVerified = FALSE;
 
                 if (context->Vmcb == nullptr || context->Hsave == nullptr ||
                     (((ULONG_PTR)context->Vmcb) & (SVM_VMCB_ALIGNMENT - 1)) != 0 ||
@@ -429,6 +432,8 @@ static NTSTATUS DispatchDeviceControl(
 
             if (allVmcbVerified)
                 result->Flags |= SVM_FLAG_VMCB_VERIFIED;
+            if (allAffinityVerified)
+                result->Flags |= SVM_FLAG_CPU_AFFINITY_VERIFIED;
             if (allAligned)
             {
                 result->Flags |= SVM_FLAG_VMCB_ALIGNED;
