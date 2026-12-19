@@ -125,6 +125,100 @@ SvmVmcbVerifyLayout(
     return STATUS_SUCCESS;
 }
 
+
+static BOOLEAN
+SvmIsZeroBytes(
+    _In_reads_bytes_(Length) const UCHAR* Buffer,
+    _In_ SIZE_T Length
+    )
+{
+    if (Buffer == nullptr)
+        return FALSE;
+
+    for (SIZE_T i = 0; i < Length; ++i)
+    {
+        if (Buffer[i] != 0)
+            return FALSE;
+    }
+    return TRUE;
+}
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmVmcbValidatePreparation(
+    _In_ PSVM_VMCB Vmcb,
+    _In_ PHYSICAL_ADDRESS VmcbPhysicalAddress,
+    _In_ PVOID Hsave,
+    _In_ PHYSICAL_ADDRESS HsavePhysicalAddress
+    )
+{
+    if (Vmcb == nullptr || Hsave == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    PAGED_CODE();
+
+    const ULONG_PTR vmcbVa = (ULONG_PTR)Vmcb;
+    const ULONG_PTR hsaveVa = (ULONG_PTR)Hsave;
+    const ULONG64 vmcbPa = (ULONG64)VmcbPhysicalAddress.QuadPart;
+    const ULONG64 hsavePa = (ULONG64)HsavePhysicalAddress.QuadPart;
+
+    if ((vmcbVa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        (hsaveVa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        (vmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        (hsavePa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0)
+    {
+        DbgPrint("[SVM] PREPARE CHECK FAILED: virtual/physical alignment\\n");
+        return STATUS_DATATYPE_MISALIGNMENT;
+    }
+
+    const PHYSICAL_ADDRESS actualVmcbPa = MmGetPhysicalAddress(Vmcb);
+    const PHYSICAL_ADDRESS actualHsavePa = MmGetPhysicalAddress(Hsave);
+    if (actualVmcbPa.QuadPart != VmcbPhysicalAddress.QuadPart ||
+        actualHsavePa.QuadPart != HsavePhysicalAddress.QuadPart)
+    {
+        DbgPrint("[SVM] PREPARE CHECK FAILED: physical address mismatch\\n");
+        return STATUS_DATA_ERROR;
+    }
+
+    if (vmcbPa == hsavePa)
+    {
+        DbgPrint("[SVM] PREPARE CHECK FAILED: VMCB and HSAVE share a page\\n");
+        return STATUS_DATA_ERROR;
+    }
+
+    // AMD requires reserved VMCB fields/bits to be zero.
+    const SVM_VMCB_CONTROL_AREA* control = &Vmcb->Control;
+    const SVM_VMCB_STATE_SAVE_AREA* state = &Vmcb->StateSave;
+    const BOOLEAN reservedZero =
+        SvmIsZeroBytes(control->Reserved018, sizeof(control->Reserved018)) &&
+        SvmIsZeroBytes(control->Reserved05D, sizeof(control->Reserved05D)) &&
+        control->Reserved0C4 == 0 &&
+        SvmIsZeroBytes(control->Reserved0E8, sizeof(control->Reserved0E8)) &&
+        SvmIsZeroBytes(control->Reserved100, sizeof(control->Reserved100)) &&
+        SvmIsZeroBytes(control->Reserved119, sizeof(control->Reserved119)) &&
+        SvmIsZeroBytes(control->Reserved120, sizeof(control->Reserved120)) &&
+        SvmIsZeroBytes(state->Reserved0A0, sizeof(state->Reserved0A0)) &&
+        state->Reserved0CC == 0 &&
+        SvmIsZeroBytes(state->Reserved0D8, sizeof(state->Reserved0D8)) &&
+        SvmIsZeroBytes(state->Reserved180, sizeof(state->Reserved180)) &&
+        SvmIsZeroBytes(state->Reserved248, sizeof(state->Reserved248)) &&
+        SvmIsZeroBytes(state->Reserved2A0, sizeof(state->Reserved2A0)) &&
+        SvmIsZeroBytes(state->Reserved2E8, sizeof(state->Reserved2E8)) &&
+        SvmIsZeroBytes(state->Reserved7C8, sizeof(state->Reserved7C8));
+
+    if (!reservedZero)
+    {
+        DbgPrint("[SVM] PREPARE CHECK FAILED: reserved VMCB fields are nonzero\\n");
+        return STATUS_DATA_ERROR;
+    }
+
+    DbgPrint("[SVM] PREPARE CHECK: VMCB/HSAVE alignment PASS\\n");
+    DbgPrint("[SVM] PREPARE CHECK: physical address mapping PASS\\n");
+    DbgPrint("[SVM] PREPARE CHECK: VMCB reserved fields zero PASS\\n");
+    DbgPrint("[SVM] PREPARE CHECK PASSED (not VMRUN-ready)\\n");
+    return STATUS_SUCCESS;
+}
+
 _IRQL_requires_(PASSIVE_LEVEL)
 VOID
 SvmVmcbFree(
