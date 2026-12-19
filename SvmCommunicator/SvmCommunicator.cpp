@@ -16,6 +16,8 @@ static void PrintStatus(const SVM_STATUS& status)
         (status.Flags & SVM_FLAG_VMCB_ALLOCATED) ? "YES" : "NO");
     printf("VMCB Aligned       : %s\n",
         (status.Flags & SVM_FLAG_VMCB_ALIGNED) ? "YES" : "NO");
+    printf("VMCB Verified      : %s\n",
+        (status.Flags & SVM_FLAG_VMCB_VERIFIED) ? "YES" : "NO");
     printf("VMCB Size          : 0x%lX\n", status.VmcbSize);
     printf("VMCB Alignment     : 0x%lX\n", status.VmcbAlignment);
 
