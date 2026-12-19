@@ -59,7 +59,7 @@ typedef struct _SVM_VMCB_CONTROL_AREA
     ULONG64 AvicLogicalTable;          // 0x0F0
     ULONG64 AvicPhysicalTable;         // 0x0F8
     UCHAR Reserved100[8];              // 0x100 - 0x107
-    ULONG64 VmSaveAreaPointer;         // 0x108
+    ULONG64 VmsaPointer;         // 0x108
     ULONG64 VmGExitRax;                // 0x110
     UCHAR VmGExitCpl;                  // 0x118
     UCHAR Reserved119[7];              // 0x119 - 0x11F
@@ -74,7 +74,7 @@ C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, ExitCode) == 0x070);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, NestedControl) == 0x090);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, NestedCr3) == 0x0B0);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, NextRip) == 0x0C8);
-C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, VmSaveAreaPointer) == 0x108);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, VmsaPointer) == 0x108);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, HostReserved3E0) == 0x3E0);
 
 typedef struct _SVM_VMCB_STATE_SAVE_AREA
