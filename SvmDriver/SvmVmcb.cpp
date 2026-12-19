@@ -220,6 +220,113 @@ SvmVmcbValidatePreparation(
 }
 
 
+
+//
+// Allocate backing storage for the AMD SVM I/O and MSR permission maps.
+// The buffers are zeroed for deterministic inspection only. They are NOT
+// attached to the VMCB and must not be used for VMRUN until their bitmap
+// semantics and intercept policy have been explicitly initialized.
+//
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmPermissionMapsAllocate(
+    _Out_ PVOID* Iopm,
+    _Out_ PHYSICAL_ADDRESS* IopmPhysicalAddress,
+    _Out_ PVOID* Msrpm,
+    _Out_ PHYSICAL_ADDRESS* MsrpmPhysicalAddress
+    )
+{
+    if (Iopm == nullptr || IopmPhysicalAddress == nullptr ||
+        Msrpm == nullptr || MsrpmPhysicalAddress == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    *Iopm = nullptr;
+    *Msrpm = nullptr;
+    IopmPhysicalAddress->QuadPart = 0;
+    MsrpmPhysicalAddress->QuadPart = 0;
+    PAGED_CODE();
+
+    PHYSICAL_ADDRESS lowest = {};
+    PHYSICAL_ADDRESS highest = {};
+    PHYSICAL_ADDRESS boundary = {};
+    highest.QuadPart = MAXLONGLONG;
+
+    PVOID iopm = MmAllocateContiguousMemorySpecifyCache(
+        SVM_IOPM_SIZE, lowest, highest, boundary, MmCached);
+    if (iopm == nullptr)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    PVOID msrpm = MmAllocateContiguousMemorySpecifyCache(
+        SVM_MSRPM_SIZE, lowest, highest, boundary, MmCached);
+    if (msrpm == nullptr)
+    {
+        MmFreeContiguousMemory(iopm);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    PHYSICAL_ADDRESS iopmPa = MmGetPhysicalAddress(iopm);
+    PHYSICAL_ADDRESS msrpmPa = MmGetPhysicalAddress(msrpm);
+
+    const BOOLEAN aligned =
+        ((((ULONG_PTR)iopm) & (SVM_VMCB_PAGE_ALIGN - 1)) == 0) &&
+        ((((ULONG_PTR)msrpm) & (SVM_VMCB_PAGE_ALIGN - 1)) == 0) &&
+        ((((ULONG64)iopmPa.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) == 0) &&
+        ((((ULONG64)msrpmPa.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) == 0);
+
+    const BOOLEAN mappedCorrectly =
+        MmGetPhysicalAddress(iopm).QuadPart == iopmPa.QuadPart &&
+        MmGetPhysicalAddress(msrpm).QuadPart == msrpmPa.QuadPart;
+
+    if (!aligned || !mappedCorrectly ||
+        (iopmPa.QuadPart < msrpmPa.QuadPart + SVM_MSRPM_SIZE &&
+         msrpmPa.QuadPart < iopmPa.QuadPart + SVM_IOPM_SIZE))
+    {
+        MmFreeContiguousMemory(msrpm);
+        MmFreeContiguousMemory(iopm);
+        return STATUS_DATATYPE_MISALIGNMENT;
+    }
+
+    RtlZeroMemory(iopm, SVM_IOPM_SIZE);
+    RtlZeroMemory(msrpm, SVM_MSRPM_SIZE);
+
+    *Iopm = iopm;
+    *IopmPhysicalAddress = iopmPa;
+    *Msrpm = msrpm;
+    *MsrpmPhysicalAddress = msrpmPa;
+
+    DbgPrint("[SVM] IOPM storage allocated: VA=%p PA=%llX Size=0x%X (zeroed; not connected)\\n",
+        iopm, (unsigned long long)iopmPa.QuadPart, SVM_IOPM_SIZE);
+    DbgPrint("[SVM] MSRPM storage allocated: VA=%p PA=%llX Size=0x%X (zeroed; not connected)\\n",
+        msrpm, (unsigned long long)msrpmPa.QuadPart, SVM_MSRPM_SIZE);
+    DbgPrint("[SVM] Permission-map storage alignment and mapping PASS\\n");
+    return STATUS_SUCCESS;
+}
+
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID
+SvmPermissionMapsFree(
+    _In_opt_ PVOID Iopm,
+    _In_opt_ PVOID Msrpm
+    )
+{
+    PAGED_CODE();
+
+    if (Msrpm != nullptr)
+    {
+        RtlSecureZeroMemory(Msrpm, SVM_MSRPM_SIZE);
+        MmFreeContiguousMemory(Msrpm);
+        DbgPrint("[SVM] MSRPM storage released\\n");
+    }
+
+    if (Iopm != nullptr)
+    {
+        RtlSecureZeroMemory(Iopm, SVM_IOPM_SIZE);
+        MmFreeContiguousMemory(Iopm);
+        DbgPrint("[SVM] IOPM storage released\\n");
+    }
+}
+
+
 _IRQL_requires_(PASSIVE_LEVEL)
 VOID
 SvmVmcbReportGuestState(
