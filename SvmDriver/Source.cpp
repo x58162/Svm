@@ -285,6 +285,15 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
 
+        status = SvmPermissionMapsInitialize(context->Iopm, context->Msrpm);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] Permission-map initialization failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+
         status = SvmVmcbConnectPermissionMaps(
             context->Vmcb,
             context->Iopm,
@@ -295,6 +304,18 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         if (!NT_SUCCESS(status))
         {
             DbgPrint("[SVM] Permission-map connection failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+
+        status = SvmVmcbConfigureInterceptionPolicy(
+            context->Vmcb,
+            g_SvmStatus.Cpu[i].MaxAsid
+        );
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] VMCB interception policy failed for CPU index %lu: 0x%08X\\n",
                 i, status);
             FreeProcessorContexts();
             return status;
