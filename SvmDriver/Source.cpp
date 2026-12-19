@@ -26,6 +26,10 @@ typedef struct _SVM_PROCESSOR_CONTEXT
 static SVM_PROCESSOR_CONTEXT g_ProcessorContexts[SVM_MAX_PROCESSORS] = {};
 static ULONG g_ProcessorContextCount = 0;
 
+// Per-processor diagnostic map used by the IPI broadcast callback.
+static PROCESSOR_NUMBER g_DiagnosticProcessorNumbers[SVM_MAX_PROCESSORS] = {};
+static BOOLEAN g_DiagnosticProcessorSeen[SVM_MAX_PROCESSORS] = {};
+
 static VOID FreeProcessorContexts()
 {
     for (ULONG i = 0; i < SVM_MAX_PROCESSORS; ++i)
@@ -171,9 +175,75 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
 // SVM CPU diagnostic (preserved from the existing project)
 // ============================================================
 
+
+// Runs once on every active logical processor at IPI_LEVEL.
+// Keep this callback nonpageable and limited to register/CPUID operations.
+static ULONG_PTR SvmDiagnosticBroadcastWorker(_In_ ULONG_PTR Context)
+{
+    UNREFERENCED_PARAMETER(Context);
+
+    PROCESSOR_NUMBER currentProcessor = {};
+    KeGetCurrentProcessorNumberEx(&currentProcessor);
+
+    ULONG index = MAXULONG;
+    for (ULONG i = 0; i < g_SvmStatus.ProcessorCount; ++i)
+    {
+        if (g_DiagnosticProcessorNumbers[i].Group == currentProcessor.Group &&
+            g_DiagnosticProcessorNumbers[i].Number == currentProcessor.Number)
+        {
+            index = i;
+            break;
+        }
+    }
+
+    if (index == MAXULONG)
+        return 0;
+
+    SVM_CPU_STATUS* cpu = &g_SvmStatus.Cpu[index];
+    ULONG cpuInfo[4] = {};
+
+    cpu->Group = currentProcessor.Group;
+    cpu->Number = currentProcessor.Number;
+
+    __cpuid((int*)cpuInfo, 0x80000000);
+    const ULONG maxExtendedLeaf = cpuInfo[0];
+
+    if (maxExtendedLeaf >= 0x80000001)
+    {
+        __cpuid((int*)cpuInfo, 0x80000001);
+        cpu->SvmSupported = (cpuInfo[2] & (1 << 2)) != 0;
+    }
+
+    if (cpu->SvmSupported && maxExtendedLeaf >= 0x8000000A)
+    {
+        __cpuid((int*)cpuInfo, 0x8000000A);
+        cpu->SvmRevision = cpuInfo[0];
+        cpu->MaxAsid = cpuInfo[1];
+        cpu->NptSupported = (cpuInfo[3] & (1 << 0)) != 0;
+        cpu->NripsSupported = (cpuInfo[3] & (1 << 3)) != 0;
+    }
+
+    __try
+    {
+        cpu->Efer = __readmsr(0xC0000080);
+        cpu->VmCr = __readmsr(0xC0010114);
+        cpu->MsrReadSuccess = 1;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        cpu->MsrReadSuccess = 0;
+    }
+
+    // Each processor writes only to its own array element.
+    g_DiagnosticProcessorSeen[index] = TRUE;
+    return 0;
+}
+
 static VOID DiagnoseAllProcessors()
 {
     RtlZeroMemory(&g_SvmStatus, sizeof(g_SvmStatus));
+    RtlZeroMemory(g_DiagnosticProcessorNumbers, sizeof(g_DiagnosticProcessorNumbers));
+    RtlZeroMemory(g_DiagnosticProcessorSeen, sizeof(g_DiagnosticProcessorSeen));
 
     g_SvmStatus.Version = 1;
     g_SvmStatus.VmcbSize = SVM_VMCB_SIZE;
@@ -183,88 +253,55 @@ static VOID DiagnoseAllProcessors()
         KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
 
     if (processorCount > SVM_MAX_PROCESSORS)
-    {
         processorCount = SVM_MAX_PROCESSORS;
-    }
 
     g_SvmStatus.ProcessorCount = processorCount;
 
-    ULONG successfulCount = 0;
-
-    for (ULONG index = 0; index < processorCount; index++)
+    ULONG mappedCount = 0;
+    for (ULONG index = 0; index < processorCount; ++index)
     {
         PROCESSOR_NUMBER processorNumber = {};
-
-        NTSTATUS status =
-            KeGetProcessorNumberFromIndex(index, &processorNumber);
-
+        NTSTATUS status = KeGetProcessorNumberFromIndex(index, &processorNumber);
         if (!NT_SUCCESS(status))
-        {
             continue;
-        }
 
-        GROUP_AFFINITY affinity = {};
-        GROUP_AFFINITY previousAffinity = {};
+        g_DiagnosticProcessorNumbers[index] = processorNumber;
+        ++mappedCount;
+    }
 
-        affinity.Group = processorNumber.Group;
-        affinity.Mask = ((KAFFINITY)1) << processorNumber.Number;
+    // KeIpiGenericCall invokes the worker on every active logical processor.
+    // The worker runs at IPI_LEVEL, so it must not allocate, wait, or touch
+    // pageable memory.
+    if (mappedCount == processorCount && processorCount != 0)
+        KeIpiGenericCall(SvmDiagnosticBroadcastWorker, 0);
 
-        KeSetSystemGroupAffinityThread(&affinity, &previousAffinity);
-
-        SVM_CPU_STATUS* cpu = &g_SvmStatus.Cpu[index];
-
-        cpu->Group = processorNumber.Group;
-        cpu->Number = processorNumber.Number;
-
-        ULONG cpuInfo[4] = {};
-
-        __cpuid((int*)cpuInfo, 0x80000000);
-        ULONG maxExtendedLeaf = cpuInfo[0];
-
-        if (maxExtendedLeaf >= 0x80000001)
-        {
-            __cpuid((int*)cpuInfo, 0x80000001);
-            cpu->SvmSupported = (cpuInfo[2] & (1 << 2)) != 0;
-        }
-
-        if (cpu->SvmSupported && maxExtendedLeaf >= 0x8000000A)
-        {
-            __cpuid((int*)cpuInfo, 0x8000000A);
-
-            cpu->SvmRevision = cpuInfo[0];
-            cpu->MaxAsid = cpuInfo[1];
-            cpu->NptSupported = (cpuInfo[3] & (1 << 0)) != 0;
-            cpu->NripsSupported = (cpuInfo[3] & (1 << 3)) != 0;
-        }
-
-        __try
-        {
-            cpu->Efer = __readmsr(0xC0000080);
-            cpu->VmCr = __readmsr(0xC0010114);
-            cpu->MsrReadSuccess = 1;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            cpu->MsrReadSuccess = 0;
-        }
-
-        successfulCount++;
-
-        KeRevertToUserGroupAffinityThread(&previousAffinity);
+    ULONG successfulCount = 0;
+    for (ULONG i = 0; i < processorCount; ++i)
+    {
+        if (g_DiagnosticProcessorSeen[i])
+            ++successfulCount;
     }
 
     g_SvmStatus.DiagnosticSuccess =
-        (successfulCount == processorCount);
+        (processorCount != 0 && successfulCount == processorCount);
 
     DbgPrint("\n========== ALL CPU SVM DIAGNOSTIC ==========\n");
     DbgPrint("[SVM] Processor Count: %lu\n", processorCount);
+    DbgPrint("[SVM] IPI Callback Count: %lu / %lu\n",
+        successfulCount, processorCount);
 
-    for (ULONG i = 0; i < processorCount; i++)
+    for (ULONG i = 0; i < processorCount; ++i)
     {
         SVM_CPU_STATUS* cpu = &g_SvmStatus.Cpu[i];
 
+        if (!g_DiagnosticProcessorSeen[i])
+        {
+            DbgPrint("[SVM] CPU index %lu callback NOT EXECUTED\n", i);
+            continue;
+        }
+
         DbgPrint(
-            "[SVM] CPU %lu Group %u Number %u | SVM %s | Rev %lu | ASID %lu | NPT %s | NRIPS %s\n",
+            "[SVM] CPU %lu Group %u Number %u | IPI CALLBACK YES | SVM %s | Rev %lu | ASID %lu | NPT %s | NRIPS %s\n",
             i,
             cpu->Group,
             cpu->Number,
