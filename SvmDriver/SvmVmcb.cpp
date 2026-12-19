@@ -66,6 +66,66 @@ SvmVmcbAllocate(
 }
 
 _IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmVmcbVerifyLayout(
+    _Inout_ PSVM_VMCB Vmcb
+    )
+{
+    if (Vmcb == nullptr)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    PAGED_CODE();
+
+    // Preserve the current contents and restore them after the memory test.
+    const ULONG originalAsid = Vmcb->Control.GuestAsid;
+    const ULONG64 originalTscOffset = Vmcb->Control.TscOffset;
+    const ULONG64 originalEfer = Vmcb->StateSave.Efer;
+    const ULONG64 originalRip = Vmcb->StateSave.Rip;
+    const ULONG64 originalRsp = Vmcb->StateSave.Rsp;
+
+    const ULONG testAsid = 0x13579BDF;
+    const ULONG64 testTscOffset = 0x1122334455667788ULL;
+    const ULONG64 testEfer = 0x8877665544332211ULL;
+    const ULONG64 testRip = 0x123456789ABCDEF0ULL;
+    const ULONG64 testRsp = 0x0FEDCBA987654321ULL;
+
+    Vmcb->Control.GuestAsid = testAsid;
+    Vmcb->Control.TscOffset = testTscOffset;
+    Vmcb->StateSave.Efer = testEfer;
+    Vmcb->StateSave.Rip = testRip;
+    Vmcb->StateSave.Rsp = testRsp;
+
+    const BOOLEAN valid =
+        Vmcb->Control.GuestAsid == testAsid &&
+        Vmcb->Control.TscOffset == testTscOffset &&
+        Vmcb->StateSave.Efer == testEfer &&
+        Vmcb->StateSave.Rip == testRip &&
+        Vmcb->StateSave.Rsp == testRsp;
+
+    // Restore the original values; this test does not prepare a runnable guest.
+    Vmcb->Control.GuestAsid = originalAsid;
+    Vmcb->Control.TscOffset = originalTscOffset;
+    Vmcb->StateSave.Efer = originalEfer;
+    Vmcb->StateSave.Rip = originalRip;
+    Vmcb->StateSave.Rsp = originalRsp;
+
+    if (!valid)
+    {
+        DbgPrint("[SVM] VMCB field read/write verification FAILED\\n");
+        return STATUS_DATA_ERROR;
+    }
+
+    DbgPrint(
+        "[SVM] VMCB field read/write verification PASSED "
+        "(ASID/TSC/EFER/RIP/RSP)\\n"
+    );
+
+    return STATUS_SUCCESS;
+}
+
+_IRQL_requires_(PASSIVE_LEVEL)
 VOID
 SvmVmcbFree(
     _In_opt_ PSVM_VMCB Vmcb

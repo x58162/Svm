@@ -167,6 +167,12 @@ SvmVmcbAllocate(
     );
 
 _IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmVmcbVerifyLayout(
+    _Inout_ PSVM_VMCB Vmcb
+    );
+
+_IRQL_requires_(PASSIVE_LEVEL)
 VOID
 SvmVmcbFree(
     _In_opt_ PSVM_VMCB Vmcb
