@@ -119,7 +119,7 @@ SvmVmcbVerifyLayout(
 
     DbgPrint(
         "[SVM] VMCB field read/write verification PASSED "
-        "(ASID/TSC/EFER/RIP/RSP)\\n"
+        "(ASID/TSC/EFER/RIP/RSP)\n"
     );
 
     return STATUS_SUCCESS;
