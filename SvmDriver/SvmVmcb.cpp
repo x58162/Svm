@@ -414,7 +414,7 @@ SvmPermissionMapsAllocate(
 
     DbgPrint("[SVM] IOPM storage allocated: VA=%p PA=%llX Size=0x%X (backing storage allocated)\n",
         iopm, (unsigned long long)iopmPa.QuadPart, SVM_IOPM_SIZE);
-    DbgPrint("[SVM] MSRPM storage allocated: VA=%p PA=%llX Size=0x%X (zeroed; not connected)\n",
+    DbgPrint("[SVM] MSRPM storage allocated: VA=%p PA=%llX Size=0x%X (backing storage allocated)\n",
         msrpm, (unsigned long long)msrpmPa.QuadPart, SVM_MSRPM_SIZE);
     DbgPrint("[SVM] Permission-map storage alignment and mapping PASS\n");
     return STATUS_SUCCESS;
@@ -503,10 +503,11 @@ SvmVmcbReportGuestState(
         Vmcb->StateSave.Idtr.Limit);
 
     DbgPrint("[SVM] VMCB Control snapshot (read-only):\n");
-    DbgPrint("[SVM]   ASID=%lu TLBControl=0x%X CleanBits=0x%08X\n",
+    DbgPrint("[SVM]   ASID=%lu TLBControl=0x%X CleanBits=0x%08X Intercept[3]=0x%08X\n",
         Vmcb->Control.GuestAsid,
         Vmcb->Control.TlbControl,
-        Vmcb->Control.VmcbCleanBits);
+        Vmcb->Control.VmcbCleanBits,
+        Vmcb->Control.Intercept[3]);
     DbgPrint("[SVM]   IOPM_BASE_PA=0x%llX MSRPM_BASE_PA=0x%llX TSC_OFFSET=0x%llX\n",
         (unsigned long long)Vmcb->Control.IopmBasePa,
         (unsigned long long)Vmcb->Control.MsrpmBasePa,
