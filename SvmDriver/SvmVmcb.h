@@ -5,15 +5,157 @@
 #define SVM_VMCB_PAGE_SIZE  0x1000
 #define SVM_VMCB_PAGE_ALIGN 0x1000
 
-// Opaque 4 KB page for the allocation/communication milestone.
-// Architectural fields are intentionally not exposed until each offset
-// has been checked against the AMD APM revision used by this project.
+//
+// AMD64 APM Volume 2, Publication 24593, Revision 3.39,
+// Appendix B: Tables B-1 and B-2.
+//
+// All reserved bytes are explicitly represented so the compiler cannot
+// silently move architectural fields. Newly allocated VMCBs are zeroed
+// by SvmVmcbAllocate before any field is used.
+//
+
+typedef struct _SVM_VMCB_SEGMENT
+{
+    USHORT Selector;       // +0x00
+    USHORT Attributes;     // +0x02
+    ULONG  Limit;          // +0x04
+    ULONG64 Base;          // +0x08
+} SVM_VMCB_SEGMENT, *PSVM_VMCB_SEGMENT;
+
+C_ASSERT(sizeof(SVM_VMCB_SEGMENT) == 0x10);
+
+typedef struct _SVM_VMCB_CONTROL_AREA
+{
+    ULONG Intercept[6];                 // 0x000 - 0x017
+    UCHAR Reserved018[0x24];            // 0x018 - 0x03B
+    USHORT PauseFilterThreshold;        // 0x03C
+    USHORT PauseFilterCount;            // 0x03E
+
+    ULONG64 IopmBasePa;                 // 0x040
+    ULONG64 MsrpmBasePa;                // 0x048
+    ULONG64 TscOffset;                  // 0x050
+    ULONG GuestAsid;                   // 0x058
+    UCHAR TlbControl;                   // 0x05C
+    UCHAR Reserved05D[3];               // 0x05D - 0x05F
+    ULONG64 VirtualInterruptControl;    // 0x060
+    ULONG64 InterruptShadow;            // 0x068
+    ULONG64 ExitCode;                  // 0x070
+    ULONG64 ExitInfo1;                 // 0x078
+    ULONG64 ExitInfo2;                 // 0x080
+    ULONG64 ExitInterruptInfo;         // 0x088
+    ULONG64 NestedControl;             // 0x090
+    ULONG64 AvicApicBar;               // 0x098
+    ULONG64 GhcbGuestPhysicalAddress;  // 0x0A0
+    ULONG64 EventInjection;            // 0x0A8
+    ULONG64 NestedCr3;                 // 0x0B0
+    ULONG64 LbrVirtualizationControl;  // 0x0B8
+    ULONG VmcbCleanBits;               // 0x0C0
+    ULONG Reserved0C4;                 // 0x0C4
+    ULONG64 NextRip;                   // 0x0C8
+    UCHAR GuestInstructionLength;      // 0x0D0
+    UCHAR GuestInstructionBytes[15];   // 0x0D1 - 0x0DF
+    ULONG64 AvicBackingPage;           // 0x0E0
+    UCHAR Reserved0E8[8];              // 0x0E8 - 0x0EF
+    ULONG64 AvicLogicalTable;          // 0x0F0
+    ULONG64 AvicPhysicalTable;         // 0x0F8
+    UCHAR Reserved100[8];              // 0x100 - 0x107
+    ULONG64 VmSaveAreaPointer;         // 0x108
+    ULONG64 VmGExitRax;                // 0x110
+    UCHAR VmGExitCpl;                  // 0x118
+    UCHAR Reserved119[7];              // 0x119 - 0x11F
+    UCHAR Reserved120[0x2C0];          // 0x120 - 0x3DF
+    UCHAR HostReserved3E0[0x20];       // 0x3E0 - 0x3FF
+} SVM_VMCB_CONTROL_AREA, *PSVM_VMCB_CONTROL_AREA;
+
+C_ASSERT(sizeof(SVM_VMCB_CONTROL_AREA) == 0x400);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, IopmBasePa) == 0x040);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, GuestAsid) == 0x058);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, ExitCode) == 0x070);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, NestedControl) == 0x090);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, NestedCr3) == 0x0B0);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, NextRip) == 0x0C8);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, VmSaveAreaPointer) == 0x108);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, HostReserved3E0) == 0x3E0);
+
+typedef struct _SVM_VMCB_STATE_SAVE_AREA
+{
+    SVM_VMCB_SEGMENT Es;                // 0x000
+    SVM_VMCB_SEGMENT Cs;                // 0x010
+    SVM_VMCB_SEGMENT Ss;                // 0x020
+    SVM_VMCB_SEGMENT Ds;                // 0x030
+    SVM_VMCB_SEGMENT Fs;                // 0x040
+    SVM_VMCB_SEGMENT Gs;                // 0x050
+    SVM_VMCB_SEGMENT Gdtr;              // 0x060
+    SVM_VMCB_SEGMENT Ldtr;              // 0x070
+    SVM_VMCB_SEGMENT Idtr;              // 0x080
+    SVM_VMCB_SEGMENT Tr;                // 0x090
+
+    UCHAR Reserved0A0[0x2B];            // 0x0A0 - 0x0CA
+    UCHAR Cpl;                          // 0x0CB
+    ULONG Reserved0CC;                  // 0x0CC - 0x0CF
+    ULONG64 Efer;                       // 0x0D0
+    UCHAR Reserved0D8[0x70];            // 0x0D8 - 0x147
+
+    ULONG64 Cr4;                        // 0x148
+    ULONG64 Cr3;                        // 0x150
+    ULONG64 Cr0;                        // 0x158
+    ULONG64 Dr7;                        // 0x160
+    ULONG64 Dr6;                        // 0x168
+    ULONG64 Rflags;                     // 0x170
+    ULONG64 Rip;                        // 0x178
+    UCHAR Reserved180[0x58];            // 0x180 - 0x1D7
+
+    ULONG64 Rsp;                        // 0x1D8
+    ULONG64 Scet;                       // 0x1E0
+    ULONG64 Ssp;                        // 0x1E8
+    ULONG64 IsstAddress;                // 0x1F0
+    ULONG64 Rax;                        // 0x1F8
+    ULONG64 Star;                       // 0x200
+    ULONG64 Lstar;                      // 0x208
+    ULONG64 Cstar;                      // 0x210
+    ULONG64 Sfmask;                     // 0x218
+    ULONG64 KernelGsBase;               // 0x220
+    ULONG64 SysenterCs;                 // 0x228
+    ULONG64 SysenterEsp;                // 0x230
+    ULONG64 SysenterEip;                // 0x238
+    ULONG64 Cr2;                        // 0x240
+    UCHAR Reserved248[0x20];            // 0x248 - 0x267
+
+    ULONG64 Pat;                        // 0x268
+    ULONG64 DebugCtl;                   // 0x270
+    ULONG64 BranchFrom;                 // 0x278
+    ULONG64 BranchTo;                   // 0x280
+    ULONG64 LastExceptionFrom;          // 0x288
+    ULONG64 LastExceptionTo;            // 0x290
+    ULONG64 DebugExtensionConfig;       // 0x298
+    UCHAR Reserved2A0[0x40];             // 0x2A0 - 0x2DF
+    ULONG64 SpeculationControl;         // 0x2E0
+    UCHAR Reserved2E8[0x388];            // 0x2E8 - 0x66F
+    UCHAR LbrStack[0x100];               // 0x670 - 0x76F
+    ULONG64 LbrSelect;                  // 0x770
+    UCHAR Reserved778[0x488];            // 0x778 - 0xBFF
+} SVM_VMCB_STATE_SAVE_AREA, *PSVM_VMCB_STATE_SAVE_AREA;
+
+C_ASSERT(sizeof(SVM_VMCB_STATE_SAVE_AREA) == 0xC00);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, Cpl) == 0x0CB);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, Efer) == 0x0D0);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, Cr4) == 0x148);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, Rip) == 0x178);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, Rsp) == 0x1D8);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, Rax) == 0x1F8);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, Pat) == 0x268);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, SpeculationControl) == 0x2E0);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, LbrStack) == 0x670);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_STATE_SAVE_AREA, LbrSelect) == 0x770);
+
 typedef struct DECLSPEC_ALIGN(0x1000) _SVM_VMCB
 {
-    UCHAR Data[SVM_VMCB_PAGE_SIZE];
-
+    SVM_VMCB_CONTROL_AREA Control;       // VMCB offset 0x000
+    SVM_VMCB_STATE_SAVE_AREA StateSave;  // VMCB offset 0x400
 } SVM_VMCB, *PSVM_VMCB;
 
+C_ASSERT(FIELD_OFFSET(SVM_VMCB, Control) == 0x000);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB, StateSave) == 0x400);
 C_ASSERT(sizeof(SVM_VMCB) == SVM_VMCB_PAGE_SIZE);
 C_ASSERT(__alignof(SVM_VMCB) == SVM_VMCB_PAGE_ALIGN);
 
