@@ -1,0 +1,38 @@
+
+#pragma once
+
+#ifdef _KERNEL_MODE
+#include <ntddk.h>
+#else
+#include <Windows.h>
+#include <winioctl.h>
+#endif
+
+#define SVM_DEVICE_NAME      L"\\Device\\SvmDriver"
+#define SVM_SYMBOLIC_NAME    L"\\DosDevices\\SvmDriver"
+#define SVM_USER_DEVICE_PATH L"\\\\.\\SvmDriver"
+
+#define SVM_IOCTL_GET_STATUS \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x800, METHOD_BUFFERED, FILE_READ_ACCESS)
+
+#define SVM_IOCTL_ALLOCATE_VMCB \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x801, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+
+#define SVM_IOCTL_FREE_VMCB \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x802, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+
+#define SVM_VMCB_SIZE       0x1000
+#define SVM_VMCB_ALIGNMENT  0x1000
+
+#define SVM_FLAG_DRIVER_LOADED  0x00000001
+#define SVM_FLAG_VMCB_ALLOCATED 0x00000002
+#define SVM_FLAG_VMCB_ALIGNED   0x00000004
+
+typedef struct _SVM_STATUS
+{
+    ULONG Version;
+    ULONG Flags;
+    ULONG VmcbSize;
+    ULONG VmcbAlignment;
+
+} SVM_STATUS, * PSVM_STATUS;
