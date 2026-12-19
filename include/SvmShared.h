@@ -62,5 +62,10 @@ typedef struct _SVM_STATUS
 
 } SVM_STATUS, *PSVM_STATUS;
 
+#if defined(_KERNEL_MODE) || defined(_NTDDK_)
 C_ASSERT(sizeof(SVM_CPU_STATUS) == 32);
 C_ASSERT(FIELD_OFFSET(SVM_STATUS, Cpu) == 24);
+#else
+static_assert(sizeof(SVM_CPU_STATUS) == 32, "SVM_CPU_STATUS layout mismatch");
+static_assert(offsetof(SVM_STATUS, Cpu) == 24, "SVM_STATUS layout mismatch");
+#endif
