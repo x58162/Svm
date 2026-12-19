@@ -279,7 +279,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         );
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] Permission-map storage allocation failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] Permission-map storage allocation failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
