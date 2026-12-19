@@ -145,6 +145,52 @@ SvmIsZeroBytes(
 
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS
+SvmVmcbConnectPermissionMaps(
+    _Inout_ PSVM_VMCB Vmcb,
+    _In_ PVOID Iopm,
+    _In_ PHYSICAL_ADDRESS IopmPhysicalAddress,
+    _In_ PVOID Msrpm,
+    _In_ PHYSICAL_ADDRESS MsrpmPhysicalAddress
+    )
+{
+    if (Vmcb == nullptr || Iopm == nullptr || Msrpm == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    PAGED_CODE();
+
+    const ULONG64 iopmPa = (ULONG64)IopmPhysicalAddress.QuadPart;
+    const ULONG64 msrpmPa = (ULONG64)MsrpmPhysicalAddress.QuadPart;
+    if ((iopmPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        (msrpmPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        MmGetPhysicalAddress(Iopm).QuadPart != IopmPhysicalAddress.QuadPart ||
+        MmGetPhysicalAddress(Msrpm).QuadPart != MsrpmPhysicalAddress.QuadPart)
+        return STATUS_DATATYPE_MISALIGNMENT;
+
+    if (iopmPa < msrpmPa + SVM_MSRPM_SIZE &&
+        msrpmPa < iopmPa + SVM_IOPM_SIZE)
+        return STATUS_CONFLICTING_ADDRESSES;
+
+    // Connect only the backing-map physical addresses. The maps are still
+    // zeroed, and this routine does not initialize Guest state or enable SVM.
+    Vmcb->Control.IopmBasePa = iopmPa;
+    Vmcb->Control.MsrpmBasePa = msrpmPa;
+
+    if (Vmcb->Control.IopmBasePa != iopmPa ||
+        Vmcb->Control.MsrpmBasePa != msrpmPa)
+    {
+        Vmcb->Control.IopmBasePa = 0;
+        Vmcb->Control.MsrpmBasePa = 0;
+        return STATUS_DATA_ERROR;
+    }
+
+    DbgPrint("[SVM] VMCB permission maps connected: IOPM_PA=0x%llX MSRPM_PA=0x%llX (not VMRUN-ready)\\n",
+        (unsigned long long)iopmPa,
+        (unsigned long long)msrpmPa);
+    return STATUS_SUCCESS;
+}
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
 SvmVmcbValidatePreparation(
     _In_ PSVM_VMCB Vmcb,
     _In_ PHYSICAL_ADDRESS VmcbPhysicalAddress,
