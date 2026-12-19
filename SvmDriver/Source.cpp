@@ -15,6 +15,7 @@ static KMUTEX g_VmcbMutex;
 typedef struct _SVM_PROCESSOR_CONTEXT
 {
     PROCESSOR_NUMBER ProcessorNumber;
+    BOOLEAN AffinityVerified;
     PSVM_VMCB Vmcb;
     PHYSICAL_ADDRESS VmcbPhysicalAddress;
     BOOLEAN VmcbVerified;
@@ -43,9 +44,59 @@ static VOID FreeProcessorContexts()
             context->VmcbPhysicalAddress.QuadPart = 0;
         }
         context->VmcbVerified = FALSE;
+        context->AffinityVerified = FALSE;
         RtlZeroMemory(&context->ProcessorNumber, sizeof(context->ProcessorNumber));
     }
     g_ProcessorContextCount = 0;
+}
+
+static NTSTATUS VerifyCurrentProcessorAffinity(
+    _In_ const PROCESSOR_NUMBER* TargetProcessor
+    )
+{
+    if (TargetProcessor == nullptr ||
+        TargetProcessor->Number >= (sizeof(KAFFINITY) * 8))
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    GROUP_AFFINITY targetAffinity = {};
+    GROUP_AFFINITY previousAffinity = {};
+    PROCESSOR_NUMBER currentProcessor = {};
+
+    targetAffinity.Group = TargetProcessor->Group;
+    targetAffinity.Mask = ((KAFFINITY)1) << TargetProcessor->Number;
+
+    KeSetSystemGroupAffinityThread(&targetAffinity, &previousAffinity);
+    KeGetCurrentProcessorNumberEx(&currentProcessor);
+
+    BOOLEAN matched =
+        currentProcessor.Group == TargetProcessor->Group &&
+        currentProcessor.Number == TargetProcessor->Number;
+
+    KeRevertToUserGroupAffinityThread(&previousAffinity);
+
+    if (!matched)
+    {
+        DbgPrint(
+            "[SVM] CPU affinity mismatch: target G%u:N%u current G%u:N%u\\n",
+            TargetProcessor->Group,
+            TargetProcessor->Number,
+            currentProcessor.Group,
+            currentProcessor.Number
+        );
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    DbgPrint(
+        "[SVM] CPU affinity verified: target G%u:N%u current G%u:N%u\\n",
+        TargetProcessor->Group,
+        TargetProcessor->Number,
+        currentProcessor.Group,
+        currentProcessor.Number
+    );
+
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
@@ -61,7 +112,17 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         context->ProcessorNumber.Group = g_SvmStatus.Cpu[i].Group;
         context->ProcessorNumber.Number = g_SvmStatus.Cpu[i].Number;
 
-        NTSTATUS status = SvmVmcbAllocate(&context->Vmcb, &context->VmcbPhysicalAddress);
+        NTSTATUS status = VerifyCurrentProcessorAffinity(&context->ProcessorNumber);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] CPU affinity verification failed for context %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+        context->AffinityVerified = TRUE;
+
+        status = SvmVmcbAllocate(&context->Vmcb, &context->VmcbPhysicalAddress);
         if (!NT_SUCCESS(status))
         {
             DbgPrint("[SVM] VMCB allocation failed for CPU index %lu: 0x%08X\n", i, status);
@@ -355,7 +416,7 @@ static NTSTATUS DispatchDeviceControl(
             for (ULONG i = 0; i < g_ProcessorContextCount; ++i)
             {
                 const SVM_PROCESSOR_CONTEXT* context = &g_ProcessorContexts[i];
-                if (!context->VmcbVerified)
+                if (!context->VmcbVerified || !context->AffinityVerified)
                     allVmcbVerified = FALSE;
 
                 if (context->Vmcb == nullptr || context->Hsave == nullptr ||
