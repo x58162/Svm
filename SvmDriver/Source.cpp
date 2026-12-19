@@ -22,8 +22,10 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     PVOID Hsave;
     PHYSICAL_ADDRESS HsavePhysicalAddress;
     ULONG64 OriginalEfer;
+    ULONG64 OriginalVmHsavePa;
     ULONG64 VmCr;
     BOOLEAN OriginalEferSaved;
+    BOOLEAN OriginalVmHsavePaSaved;
     BOOLEAN SvmAllowed;
 } SVM_PROCESSOR_CONTEXT, *PSVM_PROCESSOR_CONTEXT;
 
@@ -54,8 +56,10 @@ static VOID FreeProcessorContexts()
         context->VmcbVerified = FALSE;
         context->AffinityVerified = FALSE;
         context->OriginalEfer = 0;
+        context->OriginalVmHsavePa = 0;
         context->VmCr = 0;
         context->OriginalEferSaved = FALSE;
+        context->OriginalVmHsavePaSaved = FALSE;
         context->SvmAllowed = FALSE;
         RtlZeroMemory(&context->ProcessorNumber, sizeof(context->ProcessorNumber));
     }
@@ -116,16 +120,19 @@ static NTSTATUS VerifyCurrentProcessorAffinity(
 static NTSTATUS CaptureProcessorSvmState(
     _In_ const PROCESSOR_NUMBER* TargetProcessor,
     _Out_ PULONG64 OriginalEfer,
+    _Out_ PULONG64 OriginalVmHsavePa,
     _Out_ PULONG64 VmCr
     )
 {
-    if (TargetProcessor == nullptr || OriginalEfer == nullptr || VmCr == nullptr)
+    if (TargetProcessor == nullptr || OriginalEfer == nullptr ||
+        OriginalVmHsavePa == nullptr || VmCr == nullptr)
         return STATUS_INVALID_PARAMETER;
 
     GROUP_AFFINITY targetAffinity = {};
     GROUP_AFFINITY previousAffinity = {};
     PROCESSOR_NUMBER currentProcessor = {};
     ULONG64 eferValue = 0;
+    ULONG64 vmHsavePaValue = 0;
     ULONG64 vmCrValue = 0;
     NTSTATUS status = STATUS_SUCCESS;
 
@@ -144,6 +151,7 @@ static NTSTATUS CaptureProcessorSvmState(
         __try
         {
             eferValue = __readmsr(0xC0000080);
+            vmHsavePaValue = __readmsr(0xC0010117);
             vmCrValue = __readmsr(0xC0010114);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
@@ -158,6 +166,7 @@ static NTSTATUS CaptureProcessorSvmState(
         return status;
 
     *OriginalEfer = eferValue;
+    *OriginalVmHsavePa = vmHsavePaValue;
     *VmCr = vmCrValue;
     return STATUS_SUCCESS;
 }
@@ -188,6 +197,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         status = CaptureProcessorSvmState(
             &context->ProcessorNumber,
             &context->OriginalEfer,
+            &context->OriginalVmHsavePa,
             &context->VmCr
         );
         if (!NT_SUCCESS(status))
@@ -198,6 +208,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
         context->OriginalEferSaved = TRUE;
+        context->OriginalVmHsavePaSaved = TRUE;
 
         if (!g_SvmStatus.Cpu[i].SvmSupported || (context->VmCr & (1ULL << 4)) != 0)
         {
@@ -214,11 +225,12 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         context->SvmAllowed = TRUE;
 
         DbgPrint(
-            "[SVM] CPU G%u:N%u original EFER=0x%llX SVME=%s VM_CR=0x%llX SVM allowed\\n",
+            "[SVM] CPU G%u:N%u original EFER=0x%llX SVME=%s VM_HSAVE_PA=0x%llX VM_CR=0x%llX SVM allowed\\n",
             context->ProcessorNumber.Group,
             context->ProcessorNumber.Number,
             (unsigned long long)context->OriginalEfer,
             (context->OriginalEfer & (1ULL << 12)) ? "ENABLED" : "DISABLED",
+            (unsigned long long)context->OriginalVmHsavePa,
             (unsigned long long)context->VmCr
         );
 
@@ -556,7 +568,8 @@ static NTSTATUS DispatchDeviceControl(
                     allVmcbVerified = FALSE;
                 if (!context->AffinityVerified)
                     allAffinityVerified = FALSE;
-                if (!context->OriginalEferSaved)
+                if (!context->OriginalEferSaved ||
+                    !context->OriginalVmHsavePaSaved)
                     allSvmStateSaved = FALSE;
                 if (!context->SvmAllowed)
                     allSvmAllowed = FALSE;
