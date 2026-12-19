@@ -207,6 +207,25 @@ SvmVmcbValidatePreparation(
     _In_ PHYSICAL_ADDRESS HsavePhysicalAddress
     );
 
+#define SVM_IOPM_SIZE  0x3000
+#define SVM_MSRPM_SIZE 0x2000
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmPermissionMapsAllocate(
+    _Out_ PVOID* Iopm,
+    _Out_ PHYSICAL_ADDRESS* IopmPhysicalAddress,
+    _Out_ PVOID* Msrpm,
+    _Out_ PHYSICAL_ADDRESS* MsrpmPhysicalAddress
+    );
+
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID
+SvmPermissionMapsFree(
+    _In_opt_ PVOID Iopm,
+    _In_opt_ PVOID Msrpm
+    );
+
 _IRQL_requires_(PASSIVE_LEVEL)
 VOID
 SvmVmcbReportGuestState(
