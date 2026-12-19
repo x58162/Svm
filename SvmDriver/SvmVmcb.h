@@ -174,6 +174,19 @@ C_ASSERT(__alignof(SVM_VMCB) == SVM_VMCB_PAGE_ALIGN);
 
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS
+SvmHsaveAllocate(
+    _Out_ PVOID* Hsave,
+    _Out_ PHYSICAL_ADDRESS* PhysicalAddress
+    );
+
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID
+SvmHsaveFree(
+    _In_opt_ PVOID Hsave
+    );
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
 SvmVmcbAllocate(
     _Out_ PSVM_VMCB* Vmcb,
     _Out_ PHYSICAL_ADDRESS* PhysicalAddress

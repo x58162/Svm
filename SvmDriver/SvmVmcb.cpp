@@ -143,3 +143,80 @@ SvmVmcbFree(
 
     DbgPrint("[SVM] VMCB memory released\n");
 }
+
+
+//
+// Host Save Area allocation. The CPU owns the contents of this page;
+// this routine only allocates, zeroes, and checks its physical alignment.
+// VM_HSAVE_PA is deliberately not programmed in this stage.
+//
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmHsaveAllocate(
+    _Out_ PVOID* Hsave,
+    _Out_ PHYSICAL_ADDRESS* PhysicalAddress
+    )
+{
+    if (Hsave == nullptr || PhysicalAddress == nullptr)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    *Hsave = nullptr;
+    PhysicalAddress->QuadPart = 0;
+    PAGED_CODE();
+
+    PHYSICAL_ADDRESS lowestAddress = {};
+    PHYSICAL_ADDRESS highestAddress = {};
+    PHYSICAL_ADDRESS boundaryAddress = {};
+    lowestAddress.QuadPart = 0;
+    highestAddress.QuadPart = MAXLONGLONG;
+    boundaryAddress.QuadPart = 0;
+
+    PVOID buffer = MmAllocateContiguousMemorySpecifyCache(
+        SVM_VMCB_PAGE_SIZE,
+        lowestAddress,
+        highestAddress,
+        boundaryAddress,
+        MmCached
+    );
+
+    if (buffer == nullptr)
+    {
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    PHYSICAL_ADDRESS physicalAddress = MmGetPhysicalAddress(buffer);
+    if ((((ULONG_PTR)buffer) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        (((ULONG64)physicalAddress.QuadPart) &
+            (SVM_VMCB_PAGE_ALIGN - 1)) != 0)
+    {
+        MmFreeContiguousMemory(buffer);
+        return STATUS_DATATYPE_MISALIGNMENT;
+    }
+
+    RtlZeroMemory(buffer, SVM_VMCB_PAGE_SIZE);
+    *Hsave = buffer;
+    *PhysicalAddress = physicalAddress;
+
+    DbgPrint("[SVM] Host Save Area allocated: VA=%p PA=%llX Size=0x1000\n",
+        buffer, (unsigned long long)physicalAddress.QuadPart);
+    return STATUS_SUCCESS;
+}
+
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID
+SvmHsaveFree(
+    _In_opt_ PVOID Hsave
+    )
+{
+    if (Hsave == nullptr)
+    {
+        return;
+    }
+
+    PAGED_CODE();
+    RtlSecureZeroMemory(Hsave, SVM_VMCB_PAGE_SIZE);
+    MmFreeContiguousMemory(Hsave);
+    DbgPrint("[SVM] Host Save Area released\n");
+}
