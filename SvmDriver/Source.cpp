@@ -1,22 +1,30 @@
-
 #include <ntddk.h>
 #include <intrin.h>
+
 #include "SvmShared.h"
 #include "SvmVmcb.h"
+
 #pragma intrinsic(__cpuid)
 #pragma intrinsic(__readmsr)
 
-PDEVICE_OBJECT g_DeviceObject = nullptr;
+static PDEVICE_OBJECT g_DeviceObject = nullptr;
+static SVM_STATUS g_SvmStatus = {};
 
-SVM_STATUS g_SvmStatus = {};
+static KMUTEX g_VmcbMutex;
+static PSVM_VMCB g_Vmcb = nullptr;
+static PHYSICAL_ADDRESS g_VmcbPhysicalAddress = {};
 
-// ======================================
-// SVM CPU Diagnostic
-// ======================================
+// ============================================================
+// SVM CPU diagnostic (preserved from the existing project)
+// ============================================================
 
 static VOID DiagnoseAllProcessors()
 {
     RtlZeroMemory(&g_SvmStatus, sizeof(g_SvmStatus));
+
+    g_SvmStatus.Version = 1;
+    g_SvmStatus.VmcbSize = SVM_VMCB_SIZE;
+    g_SvmStatus.VmcbAlignment = SVM_VMCB_ALIGNMENT;
 
     ULONG processorCount =
         KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
@@ -46,58 +54,40 @@ static VOID DiagnoseAllProcessors()
         GROUP_AFFINITY previousAffinity = {};
 
         affinity.Group = processorNumber.Group;
-        affinity.Mask =
-            ((KAFFINITY)1) << processorNumber.Number;
+        affinity.Mask = ((KAFFINITY)1) << processorNumber.Number;
 
-        KeSetSystemGroupAffinityThread(
-            &affinity,
-            &previousAffinity
-        );
+        KeSetSystemGroupAffinityThread(&affinity, &previousAffinity);
 
-        SVM_CPU_STATUS* cpu =
-            &g_SvmStatus.Cpu[index];
+        SVM_CPU_STATUS* cpu = &g_SvmStatus.Cpu[index];
 
         cpu->Group = processorNumber.Group;
         cpu->Number = processorNumber.Number;
 
         ULONG cpuInfo[4] = {};
 
-        // Maximum Extended CPUID
         __cpuid((int*)cpuInfo, 0x80000000);
-
         ULONG maxExtendedLeaf = cpuInfo[0];
 
-        // SVM Support
         if (maxExtendedLeaf >= 0x80000001)
         {
             __cpuid((int*)cpuInfo, 0x80000001);
-
-            cpu->SvmSupported =
-                (cpuInfo[2] & (1 << 2)) != 0;
+            cpu->SvmSupported = (cpuInfo[2] & (1 << 2)) != 0;
         }
 
-        // SVM Features
-        if (cpu->SvmSupported &&
-            maxExtendedLeaf >= 0x8000000A)
+        if (cpu->SvmSupported && maxExtendedLeaf >= 0x8000000A)
         {
             __cpuid((int*)cpuInfo, 0x8000000A);
 
             cpu->SvmRevision = cpuInfo[0];
             cpu->MaxAsid = cpuInfo[1];
-
-            cpu->NptSupported =
-                (cpuInfo[3] & (1 << 0)) != 0;
-
-            cpu->NripsSupported =
-                (cpuInfo[3] & (1 << 3)) != 0;
+            cpu->NptSupported = (cpuInfo[3] & (1 << 0)) != 0;
+            cpu->NripsSupported = (cpuInfo[3] & (1 << 3)) != 0;
         }
 
-        // Read MSRs
         __try
         {
             cpu->Efer = __readmsr(0xC0000080);
             cpu->VmCr = __readmsr(0xC0010114);
-
             cpu->MsrReadSuccess = 1;
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
@@ -107,67 +97,41 @@ static VOID DiagnoseAllProcessors()
 
         successfulCount++;
 
-        // Restore original processor affinity
-        KeRevertToUserGroupAffinityThread(
-            &previousAffinity
-        );
+        KeRevertToUserGroupAffinityThread(&previousAffinity);
     }
 
     g_SvmStatus.DiagnosticSuccess =
-        successfulCount == processorCount;
+        (successfulCount == processorCount);
 
-    DbgPrint("\n");
-    DbgPrint("========== ALL CPU SVM DIAGNOSTIC ==========\n");
-
-    DbgPrint("[SVM] Processor Count: %lu\n",
-        g_SvmStatus.ProcessorCount);
+    DbgPrint("\n========== ALL CPU SVM DIAGNOSTIC ==========\n");
+    DbgPrint("[SVM] Processor Count: %lu\n", processorCount);
 
     for (ULONG i = 0; i < processorCount; i++)
     {
-        SVM_CPU_STATUS* cpu =
-            &g_SvmStatus.Cpu[i];
+        SVM_CPU_STATUS* cpu = &g_SvmStatus.Cpu[i];
 
-        DbgPrint("\n");
-        DbgPrint("[SVM] CPU Index: %lu\n", i);
-
-        DbgPrint("[SVM] Group: %lu Number: %lu\n",
+        DbgPrint(
+            "[SVM] CPU %lu Group %u Number %u | SVM %s | Rev %lu | ASID %lu | NPT %s | NRIPS %s\n",
+            i,
             cpu->Group,
-            cpu->Number);
-
-        DbgPrint("[SVM] Hardware Support: %s\n",
-            cpu->SvmSupported ? "YES" : "NO");
-
-        DbgPrint("[SVM] Revision: %lu\n",
-            cpu->SvmRevision);
-
-        DbgPrint("[SVM] Max ASID: %lu\n",
-            cpu->MaxAsid);
-
-        DbgPrint("[SVM] NPT: %s\n",
-            cpu->NptSupported ? "YES" : "NO");
-
-        DbgPrint("[SVM] NRIPS: %s\n",
-            cpu->NripsSupported ? "YES" : "NO");
+            cpu->Number,
+            cpu->SvmSupported ? "YES" : "NO",
+            cpu->SvmRevision,
+            cpu->MaxAsid,
+            cpu->NptSupported ? "YES" : "NO",
+            cpu->NripsSupported ? "YES" : "NO"
+        );
 
         if (cpu->MsrReadSuccess)
         {
-            DbgPrint("[SVM] EFER: 0x%llX\n",
-                cpu->Efer);
-
-            DbgPrint("[SVM] EFER.SVME: %s\n",
-                (cpu->Efer & (1ULL << 12))
-                ? "ENABLED" : "DISABLED");
-
-            DbgPrint("[SVM] VM_CR: 0x%llX\n",
-                cpu->VmCr);
-
-            DbgPrint("[SVM] SVMDIS: %s\n",
-                (cpu->VmCr & (1ULL << 4))
-                ? "BLOCKED" : "ALLOWED");
-
-            DbgPrint("[SVM] LOCK: %s\n",
-                (cpu->VmCr & (1ULL << 3))
-                ? "LOCKED" : "UNLOCKED");
+            DbgPrint(
+                "[SVM] EFER=0x%llX SVME=%s VM_CR=0x%llX SVMDIS=%s LOCK=%s\n",
+                cpu->Efer,
+                (cpu->Efer & (1ULL << 12)) ? "ENABLED" : "DISABLED",
+                cpu->VmCr,
+                (cpu->VmCr & (1ULL << 4)) ? "BLOCKED" : "ALLOWED",
+                (cpu->VmCr & (1ULL << 3)) ? "LOCKED" : "UNLOCKED"
+            );
         }
         else
         {
@@ -175,103 +139,173 @@ static VOID DiagnoseAllProcessors()
         }
     }
 
-    DbgPrint("\n");
     DbgPrint("========== DIAGNOSTIC COMPLETE ==========\n");
 }
 
-// ======================================
+// ============================================================
 // Create / Close
-// ======================================
+// ============================================================
 
 static NTSTATUS DispatchCreateClose(
     PDEVICE_OBJECT DeviceObject,
-    PIRP Irp)
+    PIRP Irp
+    )
 {
     UNREFERENCED_PARAMETER(DeviceObject);
 
     Irp->IoStatus.Status = STATUS_SUCCESS;
     Irp->IoStatus.Information = 0;
-
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
 
     return STATUS_SUCCESS;
 }
 
-// ======================================
+// ============================================================
 // Device Control
-// ======================================
+// ============================================================
 
 static NTSTATUS DispatchDeviceControl(
     PDEVICE_OBJECT DeviceObject,
-    PIRP Irp)
+    PIRP Irp
+    )
 {
     UNREFERENCED_PARAMETER(DeviceObject);
+    PAGED_CODE();
 
-    PIO_STACK_LOCATION stack =
-        IoGetCurrentIrpStackLocation(Irp);
-
+    PIO_STACK_LOCATION stack = IoGetCurrentIrpStackLocation(Irp);
     ULONG controlCode =
         stack->Parameters.DeviceIoControl.IoControlCode;
-
     ULONG outputLength =
         stack->Parameters.DeviceIoControl.OutputBufferLength;
 
     NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
     ULONG_PTR information = 0;
 
-    if (controlCode == IOCTL_SVM_GET_STATUS)
+    if (controlCode != IOCTL_SVM_GET_STATUS &&
+        controlCode != IOCTL_SVM_ALLOCATE_VMCB &&
+        controlCode != IOCTL_SVM_FREE_VMCB)
     {
-        if (outputLength < sizeof(SVM_STATUS))
+        status = STATUS_INVALID_DEVICE_REQUEST;
+        goto Complete;
+    }
+
+    if (outputLength < sizeof(SVM_STATUS) ||
+        Irp->AssociatedIrp.SystemBuffer == nullptr)
+    {
+        status = STATUS_BUFFER_TOO_SMALL;
+        goto Complete;
+    }
+
+    status = KeWaitForSingleObject(
+        &g_VmcbMutex,
+        Executive,
+        KernelMode,
+        FALSE,
+        nullptr
+    );
+
+    if (!NT_SUCCESS(status))
+    {
+        goto Complete;
+    }
+
+    if (controlCode == IOCTL_SVM_ALLOCATE_VMCB)
+    {
+        if (g_Vmcb == nullptr)
         {
-            status = STATUS_BUFFER_TOO_SMALL;
+            status = SvmVmcbAllocate(
+                &g_Vmcb,
+                &g_VmcbPhysicalAddress
+            );
         }
         else
         {
-            PVOID buffer =
-                Irp->AssociatedIrp.SystemBuffer;
-
-            if (buffer == nullptr)
-            {
-                status = STATUS_INVALID_USER_BUFFER;
-            }
-            else
-            {
-                RtlCopyMemory(
-                    buffer,
-                    &g_SvmStatus,
-                    sizeof(SVM_STATUS)
-                );
-
-                information = sizeof(SVM_STATUS);
-                status = STATUS_SUCCESS;
-            }
+            status = STATUS_DEVICE_BUSY;
         }
     }
+    else if (controlCode == IOCTL_SVM_FREE_VMCB)
+    {
+        if (g_Vmcb != nullptr)
+        {
+            SvmVmcbFree(g_Vmcb);
+            g_Vmcb = nullptr;
+            g_VmcbPhysicalAddress.QuadPart = 0;
+            status = STATUS_SUCCESS;
+        }
+        else
+        {
+            status = STATUS_NOT_FOUND;
+        }
+    }
+    else
+    {
+        status = STATUS_SUCCESS;
+    }
 
+    if (NT_SUCCESS(status))
+    {
+        PSVM_STATUS result =
+            (PSVM_STATUS)Irp->AssociatedIrp.SystemBuffer;
+
+        RtlCopyMemory(result, &g_SvmStatus, sizeof(SVM_STATUS));
+
+        result->Flags = SVM_FLAG_DRIVER_LOADED;
+
+        if (g_Vmcb != nullptr)
+        {
+            result->Flags |= SVM_FLAG_VMCB_ALLOCATED;
+
+            if ((((ULONG_PTR)g_Vmcb) & (SVM_VMCB_ALIGNMENT - 1)) == 0 &&
+                (((ULONG64)g_VmcbPhysicalAddress.QuadPart) &
+                    (SVM_VMCB_ALIGNMENT - 1)) == 0)
+            {
+                result->Flags |= SVM_FLAG_VMCB_ALIGNED;
+            }
+        }
+
+        information = sizeof(SVM_STATUS);
+    }
+
+    KeReleaseMutex(&g_VmcbMutex, FALSE);
+
+Complete:
     Irp->IoStatus.Status = status;
     Irp->IoStatus.Information = information;
-
     IoCompleteRequest(Irp, IO_NO_INCREMENT);
 
     return status;
 }
 
-// ======================================
+// ============================================================
 // Unload
-// ======================================
+// ============================================================
 
-static VOID DriverUnload(
-    PDRIVER_OBJECT DriverObject)
+static VOID DriverUnload(PDRIVER_OBJECT DriverObject)
 {
     UNREFERENCED_PARAMETER(DriverObject);
+    PAGED_CODE();
 
-    UNICODE_STRING symbolicName;
+    DbgPrint("[SvmDriver] Unloading\n");
 
-    RtlInitUnicodeString(
-        &symbolicName,
-        SVM_SYMBOLIC_NAME
+    KeWaitForSingleObject(
+        &g_VmcbMutex,
+        Executive,
+        KernelMode,
+        FALSE,
+        nullptr
     );
 
+    if (g_Vmcb != nullptr)
+    {
+        SvmVmcbFree(g_Vmcb);
+        g_Vmcb = nullptr;
+        g_VmcbPhysicalAddress.QuadPart = 0;
+    }
+
+    KeReleaseMutex(&g_VmcbMutex, FALSE);
+
+    UNICODE_STRING symbolicName;
+    RtlInitUnicodeString(&symbolicName, SVM_SYMBOLIC_NAME);
     IoDeleteSymbolicLink(&symbolicName);
 
     if (g_DeviceObject != nullptr)
@@ -283,77 +317,60 @@ static VOID DriverUnload(
     DbgPrint("[SvmDriver] Unloaded\n");
 }
 
-// ======================================
+// ============================================================
 // Driver Entry
-// ======================================
+// ============================================================
 
 extern "C"
 NTSTATUS DriverEntry(
     PDRIVER_OBJECT DriverObject,
-    PUNICODE_STRING RegistryPath)
+    PUNICODE_STRING RegistryPath
+    )
 {
     UNREFERENCED_PARAMETER(RegistryPath);
+
+    KeInitializeMutex(&g_VmcbMutex, 0);
 
     UNICODE_STRING deviceName;
     UNICODE_STRING symbolicName;
 
-    RtlInitUnicodeString(
+    RtlInitUnicodeString(&deviceName, SVM_DEVICE_NAME);
+    RtlInitUnicodeString(&symbolicName, SVM_SYMBOLIC_NAME);
+
+    NTSTATUS status = IoCreateDevice(
+        DriverObject,
+        0,
         &deviceName,
-        SVM_DEVICE_NAME
+        FILE_DEVICE_UNKNOWN,
+        FILE_DEVICE_SECURE_OPEN,
+        FALSE,
+        &g_DeviceObject
     );
-
-    RtlInitUnicodeString(
-        &symbolicName,
-        SVM_SYMBOLIC_NAME
-    );
-
-    NTSTATUS status =
-        IoCreateDevice(
-            DriverObject,
-            0,
-            &deviceName,
-            FILE_DEVICE_UNKNOWN,
-            FILE_DEVICE_SECURE_OPEN,
-            FALSE,
-            &g_DeviceObject
-        );
 
     if (!NT_SUCCESS(status))
     {
+        DbgPrint("[SvmDriver] IoCreateDevice failed: 0x%08X\n", status);
         return status;
     }
 
-    status = IoCreateSymbolicLink(
-        &symbolicName,
-        &deviceName
-    );
+    status = IoCreateSymbolicLink(&symbolicName, &deviceName);
 
     if (!NT_SUCCESS(status))
     {
         IoDeleteDevice(g_DeviceObject);
         g_DeviceObject = nullptr;
-
         return status;
     }
 
-    DriverObject->MajorFunction[IRP_MJ_CREATE] =
-        DispatchCreateClose;
-
-    DriverObject->MajorFunction[IRP_MJ_CLOSE] =
-        DispatchCreateClose;
-
-    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] =
-        DispatchDeviceControl;
-
+    DriverObject->MajorFunction[IRP_MJ_CREATE] = DispatchCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_CLOSE] = DispatchCreateClose;
+    DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = DispatchDeviceControl;
     DriverObject->DriverUnload = DriverUnload;
-
-    g_DeviceObject->Flags |= DO_BUFFERED_IO;
-
-    DiagnoseAllProcessors();
 
     g_DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
 
-    DbgPrint("[SvmDriver] Loaded\n");
+    DiagnoseAllProcessors();
 
+    DbgPrint("[SvmDriver] Loaded\n");
     return STATUS_SUCCESS;
 }
