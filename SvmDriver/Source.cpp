@@ -21,6 +21,10 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     BOOLEAN VmcbVerified;
     PVOID Hsave;
     PHYSICAL_ADDRESS HsavePhysicalAddress;
+    ULONG64 OriginalEfer;
+    ULONG64 VmCr;
+    BOOLEAN OriginalEferSaved;
+    BOOLEAN SvmAllowed;
 } SVM_PROCESSOR_CONTEXT, *PSVM_PROCESSOR_CONTEXT;
 
 static SVM_PROCESSOR_CONTEXT g_ProcessorContexts[SVM_MAX_PROCESSORS] = {};
@@ -49,6 +53,10 @@ static VOID FreeProcessorContexts()
         }
         context->VmcbVerified = FALSE;
         context->AffinityVerified = FALSE;
+        context->OriginalEfer = 0;
+        context->VmCr = 0;
+        context->OriginalEferSaved = FALSE;
+        context->SvmAllowed = FALSE;
         RtlZeroMemory(&context->ProcessorNumber, sizeof(context->ProcessorNumber));
     }
     g_ProcessorContextCount = 0;
@@ -103,6 +111,57 @@ static NTSTATUS VerifyCurrentProcessorAffinity(
     return STATUS_SUCCESS;
 }
 
+// Read the SVM-related MSRs while executing on the exact target processor.
+// This stage only records state; it deliberately does not modify either MSR.
+static NTSTATUS CaptureProcessorSvmState(
+    _In_ const PROCESSOR_NUMBER* TargetProcessor,
+    _Out_ PULONG64 OriginalEfer,
+    _Out_ PULONG64 VmCr
+    )
+{
+    if (TargetProcessor == nullptr || OriginalEfer == nullptr || VmCr == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    GROUP_AFFINITY targetAffinity = {};
+    GROUP_AFFINITY previousAffinity = {};
+    PROCESSOR_NUMBER currentProcessor = {};
+    ULONG64 eferValue = 0;
+    ULONG64 vmCrValue = 0;
+    NTSTATUS status = STATUS_SUCCESS;
+
+    targetAffinity.Group = TargetProcessor->Group;
+    targetAffinity.Mask = ((KAFFINITY)1) << TargetProcessor->Number;
+    KeSetSystemGroupAffinityThread(&targetAffinity, &previousAffinity);
+    KeGetCurrentProcessorNumberEx(&currentProcessor);
+
+    if (currentProcessor.Group != TargetProcessor->Group ||
+        currentProcessor.Number != TargetProcessor->Number)
+    {
+        status = STATUS_UNSUCCESSFUL;
+    }
+    else
+    {
+        __try
+        {
+            eferValue = __readmsr(0xC0000080);
+            vmCrValue = __readmsr(0xC0010114);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            status = GetExceptionCode();
+        }
+    }
+
+    KeRevertToUserGroupAffinityThread(&previousAffinity);
+
+    if (!NT_SUCCESS(status))
+        return status;
+
+    *OriginalEfer = eferValue;
+    *VmCr = vmCrValue;
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
 {
     if (processorCount == 0 || processorCount > SVM_MAX_PROCESSORS)
@@ -125,6 +184,43 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
         context->AffinityVerified = TRUE;
+
+        status = CaptureProcessorSvmState(
+            &context->ProcessorNumber,
+            &context->OriginalEfer,
+            &context->VmCr
+        );
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] CPU SVM MSR capture failed for context %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+        context->OriginalEferSaved = TRUE;
+
+        if (!g_SvmStatus.Cpu[i].SvmSupported || (context->VmCr & (1ULL << 4)) != 0)
+        {
+            DbgPrint(
+                "[SVM] CPU G%u:N%u cannot use SVM (CPUID SVM=%s, VM_CR.SVMDIS=%u)\\n",
+                context->ProcessorNumber.Group,
+                context->ProcessorNumber.Number,
+                g_SvmStatus.Cpu[i].SvmSupported ? "YES" : "NO",
+                (ULONG)((context->VmCr >> 4) & 1)
+            );
+            FreeProcessorContexts();
+            return STATUS_NOT_SUPPORTED;
+        }
+        context->SvmAllowed = TRUE;
+
+        DbgPrint(
+            "[SVM] CPU G%u:N%u original EFER=0x%llX SVME=%s VM_CR=0x%llX SVM allowed\\n",
+            context->ProcessorNumber.Group,
+            context->ProcessorNumber.Number,
+            (unsigned long long)context->OriginalEfer,
+            (context->OriginalEfer & (1ULL << 12)) ? "ENABLED" : "DISABLED",
+            (unsigned long long)context->VmCr
+        );
 
         status = SvmVmcbAllocate(&context->Vmcb, &context->VmcbPhysicalAddress);
         if (!NT_SUCCESS(status))
@@ -447,6 +543,8 @@ static NTSTATUS DispatchDeviceControl(
         {
             BOOLEAN allVmcbVerified = TRUE;
             BOOLEAN allAffinityVerified = TRUE;
+            BOOLEAN allSvmStateSaved = TRUE;
+            BOOLEAN allSvmAllowed = TRUE;
             BOOLEAN allAligned = TRUE;
             result->Flags |= SVM_FLAG_VMCB_ALLOCATED;
             result->Flags |= SVM_FLAG_HSAVE_ALLOCATED;
@@ -458,6 +556,10 @@ static NTSTATUS DispatchDeviceControl(
                     allVmcbVerified = FALSE;
                 if (!context->AffinityVerified)
                     allAffinityVerified = FALSE;
+                if (!context->OriginalEferSaved)
+                    allSvmStateSaved = FALSE;
+                if (!context->SvmAllowed)
+                    allSvmAllowed = FALSE;
 
                 if (context->Vmcb == nullptr || context->Hsave == nullptr ||
                     (((ULONG_PTR)context->Vmcb) & (SVM_VMCB_ALIGNMENT - 1)) != 0 ||
@@ -471,6 +573,8 @@ static NTSTATUS DispatchDeviceControl(
                 result->Flags |= SVM_FLAG_VMCB_VERIFIED;
             if (allAffinityVerified)
                 result->Flags |= SVM_FLAG_CPU_AFFINITY_VERIFIED;
+            if (allSvmStateSaved && allSvmAllowed)
+                DbgPrint("[SVM] All CPU original EFER states saved; SVM permission checks passed\\n");
             if (allAligned)
             {
                 result->Flags |= SVM_FLAG_VMCB_ALIGNED;
