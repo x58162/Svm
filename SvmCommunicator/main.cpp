@@ -4,52 +4,73 @@
 
 #include "SvmShared.h"
 
-static void
-PrintStatus(const SVM_STATUS& status)
+static void PrintStatus(const SVM_STATUS& status)
 {
     std::cout << "\n========== SVM STATUS ==========\n";
+    std::cout << "Version            : " << status.Version << "\n";
+    std::cout << "Processor Count    : " << status.ProcessorCount << "\n";
+    std::cout << "Diagnostic Complete: "
+        << (status.DiagnosticSuccess ? "YES" : "NO") << "\n";
+    std::cout << "Driver Loaded      : "
+        << ((status.Flags & SVM_FLAG_DRIVER_LOADED) ? "YES" : "NO") << "\n";
+    std::cout << "VMCB Allocated     : "
+        << ((status.Flags & SVM_FLAG_VMCB_ALLOCATED) ? "YES" : "NO") << "\n";
+    std::cout << "VMCB Aligned       : "
+        << ((status.Flags & SVM_FLAG_VMCB_ALIGNED) ? "YES" : "NO") << "\n";
+    std::cout << "VMCB Size          : 0x"
+        << std::hex << status.VmcbSize << "\n";
+    std::cout << "VMCB Alignment     : 0x"
+        << status.VmcbAlignment << std::dec << "\n";
 
-    std::cout << "Version        : " << status.Version << "\n";
+    for (ULONG i = 0; i < status.ProcessorCount &&
+         i < SVM_MAX_PROCESSORS; ++i)
+    {
+        const SVM_CPU_STATUS& cpu = status.Cpu[i];
 
-    std::cout << "Flags          : 0x"
-        << std::hex << std::uppercase
-        << status.Flags << std::dec << "\n";
+        std::cout << "\nCPU " << i
+            << " Group " << cpu.Group
+            << " Number " << static_cast<unsigned>(cpu.Number) << "\n";
 
-    std::cout << "VMCB Size      : 0x"
-        << std::hex << status.VmcbSize << std::dec << "\n";
+        std::cout << "  SVM       : "
+            << (cpu.SvmSupported ? "YES" : "NO") << "\n";
+        std::cout << "  Revision  : " << cpu.SvmRevision << "\n";
+        std::cout << "  Max ASID  : " << cpu.MaxAsid << "\n";
+        std::cout << "  NPT       : "
+            << (cpu.NptSupported ? "YES" : "NO") << "\n";
+        std::cout << "  NRIPS     : "
+            << (cpu.NripsSupported ? "YES" : "NO") << "\n";
 
-    std::cout << "VMCB Alignment : 0x"
-        << std::hex << status.VmcbAlignment << std::dec << "\n";
+        if (cpu.MsrReadSuccess)
+        {
+            std::cout << "  EFER      : 0x"
+                << std::hex << cpu.Efer << "\n";
+            std::cout << "  SVME      : "
+                << ((cpu.Efer & (1ULL << 12)) ? "ENABLED" : "DISABLED")
+                << "\n";
+            std::cout << "  VM_CR     : 0x"
+                << cpu.VmCr << std::dec << "\n";
+        }
+        else
+        {
+            std::cout << "  MSR Read  : FAILED\n";
+        }
+    }
 
-    std::cout << "Driver Loaded  : "
-        << ((status.Flags & SVM_FLAG_DRIVER_LOADED) ? "YES" : "NO")
-        << "\n";
-
-    std::cout << "VMCB Allocated : "
-        << ((status.Flags & SVM_FLAG_VMCB_ALLOCATED) ? "YES" : "NO")
-        << "\n";
-
-    std::cout << "VMCB Aligned   : "
-        << ((status.Flags & SVM_FLAG_VMCB_ALIGNED) ? "YES" : "NO")
-        << "\n";
-
-    std::cout << "================================\n";
+    std::cout << "\n================================\n";
 }
 
-static bool
-SendRequest(
+static bool SendRequest(
     HANDLE device,
-    DWORD controlCode,
-    const char* operation,
-    bool expectSuccess = true
-    )
+    DWORD code,
+    const char* name,
+    SVM_STATUS& status)
 {
-    SVM_STATUS status = {};
     DWORD bytesReturned = 0;
+    ZeroMemory(&status, sizeof(status));
 
-    const BOOL result = DeviceIoControl(
+    BOOL ok = DeviceIoControl(
         device,
-        controlCode,
+        code,
         nullptr,
         0,
         &status,
@@ -58,30 +79,23 @@ SendRequest(
         nullptr
     );
 
-    if (!result)
+    if (!ok)
     {
-        const DWORD error = GetLastError();
-
-        std::cout << "[FAIL] " << operation
-            << " Win32 error: " << error << "\n";
-
-        return !expectSuccess;
-    }
-
-    std::cout << "[OK] " << operation
-        << " Bytes: " << bytesReturned << "\n";
-
-    if (bytesReturned >= sizeof(SVM_STATUS))
-    {
-        PrintStatus(status);
-    }
-    else
-    {
-        std::cout << "[FAIL] Invalid response size\n";
+        std::cout << "[FAIL] " << name
+            << " Win32 error: " << GetLastError() << "\n";
         return false;
     }
 
-    return expectSuccess;
+    if (bytesReturned != sizeof(status))
+    {
+        std::cout << "[FAIL] " << name
+            << " unexpected response size: " << bytesReturned << "\n";
+        return false;
+    }
+
+    std::cout << "[OK] " << name << "\n";
+    PrintStatus(status);
+    return true;
 }
 
 int main()
@@ -102,8 +116,8 @@ int main()
 
     if (device == INVALID_HANDLE_VALUE)
     {
-        std::cout << "[FAIL] Cannot connect to SvmDriver\n";
-        std::cout << "GetLastError: " << GetLastError() << "\n";
+        std::cout << "[FAIL] Cannot connect to SvmDriver. Error: "
+            << GetLastError() << "\n";
         std::cout << "Press Enter to exit...";
         std::cin.get();
         return 1;
@@ -111,48 +125,32 @@ int main()
 
     std::cout << "[OK] Connected to SvmDriver\n";
 
-    bool success = true;
-
-    success = SendRequest(
-        device,
-        SVM_IOCTL_GET_STATUS,
-        "GET STATUS"
-    ) && success;
+    SVM_STATUS status = {};
+    bool success = SendRequest(
+        device, IOCTL_SVM_GET_STATUS, "GET STATUS", status);
 
     if (success)
     {
         success = SendRequest(
-            device,
-            SVM_IOCTL_ALLOCATE_VMCB,
-            "ALLOCATE VMCB"
-        ) && success;
+            device, IOCTL_SVM_ALLOCATE_VMCB, "ALLOCATE VMCB", status);
     }
 
     if (success)
     {
         success = SendRequest(
-            device,
-            SVM_IOCTL_GET_STATUS,
-            "VERIFY VMCB"
-        ) && success;
+            device, IOCTL_SVM_GET_STATUS, "VERIFY VMCB", status);
     }
 
     if (success)
     {
         success = SendRequest(
-            device,
-            SVM_IOCTL_FREE_VMCB,
-            "FREE VMCB"
-        ) && success;
+            device, IOCTL_SVM_FREE_VMCB, "FREE VMCB", status);
     }
 
     if (success)
     {
         success = SendRequest(
-            device,
-            SVM_IOCTL_GET_STATUS,
-            "FINAL STATUS"
-        ) && success;
+            device, IOCTL_SVM_GET_STATUS, "FINAL STATUS", status);
     }
 
     CloseHandle(device);
@@ -160,7 +158,6 @@ int main()
     std::cout << "\n========================================\n";
     std::cout << (success ? "       TEST COMPLETED\n" : "       TEST FAILED\n");
     std::cout << "========================================\n";
-
     std::cout << "Press Enter to exit...";
     std::cin.get();
 
