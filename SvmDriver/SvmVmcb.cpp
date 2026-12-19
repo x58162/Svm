@@ -199,7 +199,7 @@ SvmHsaveAllocate(
     *Hsave = buffer;
     *PhysicalAddress = physicalAddress;
 
-    DbgPrint("[SVM] Host Save Area allocated: VA=%p PA=%llX Size=0x1000\\n",
+    DbgPrint("[SVM] Host Save Area allocated: VA=%p PA=%llX Size=0x1000\n",
         buffer, (unsigned long long)physicalAddress.QuadPart);
     return STATUS_SUCCESS;
 }
@@ -218,5 +218,5 @@ SvmHsaveFree(
     PAGED_CODE();
     RtlSecureZeroMemory(Hsave, SVM_VMCB_PAGE_SIZE);
     MmFreeContiguousMemory(Hsave);
-    DbgPrint("[SVM] Host Save Area released\\n");
+    DbgPrint("[SVM] Host Save Area released\n");
 }
