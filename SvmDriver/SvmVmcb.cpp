@@ -242,8 +242,8 @@ SvmVmcbConnectPermissionMaps(
         msrpmPa < iopmPa + SVM_IOPM_SIZE)
         return STATUS_CONFLICTING_ADDRESSES;
 
-    // Connect only the backing-map physical addresses. The maps are still
-    // zeroed, and this routine does not initialize Guest state or enable SVM.
+    // Connect only the backing-map physical addresses. Map contents are
+    // initialized by SvmPermissionMapsInitialize; Guest state and SVM remain untouched.
     Vmcb->Control.IopmBasePa = iopmPa;
     Vmcb->Control.MsrpmBasePa = msrpmPa;
 
@@ -412,7 +412,7 @@ SvmPermissionMapsAllocate(
     *Msrpm = msrpm;
     *MsrpmPhysicalAddress = msrpmPa;
 
-    DbgPrint("[SVM] IOPM storage allocated: VA=%p PA=%llX Size=0x%X (zeroed; not connected)\n",
+    DbgPrint("[SVM] IOPM storage allocated: VA=%p PA=%llX Size=0x%X (backing storage allocated)\n",
         iopm, (unsigned long long)iopmPa.QuadPart, SVM_IOPM_SIZE);
     DbgPrint("[SVM] MSRPM storage allocated: VA=%p PA=%llX Size=0x%X (zeroed; not connected)\n",
         msrpm, (unsigned long long)msrpmPa.QuadPart, SVM_MSRPM_SIZE);
