@@ -1,7 +1,7 @@
 #include <ntddk.h>
 #include <intrin.h>
 
-#include "SvmShared.h"
+#include "..\\include\\SvmShared.h"
 #include "SvmVmcb.h"
 
 #pragma intrinsic(__cpuid)
