@@ -15,6 +15,66 @@ static PSVM_VMCB g_Vmcb = nullptr;
 static PHYSICAL_ADDRESS g_VmcbPhysicalAddress = {};
 static BOOLEAN g_VmcbVerified = FALSE;
 
+static PVOID g_Hsave[SVM_MAX_PROCESSORS] = {};
+static PHYSICAL_ADDRESS g_HsavePhysicalAddress[SVM_MAX_PROCESSORS] = {};
+static ULONG g_HsaveCount = 0;
+
+static VOID FreeHostSaveAreas()
+{
+    for (ULONG i = 0; i < SVM_MAX_PROCESSORS; ++i)
+    {
+        if (g_Hsave[i] != nullptr)
+        {
+            SvmHsaveFree(g_Hsave[i]);
+            g_Hsave[i] = nullptr;
+            g_HsavePhysicalAddress[i].QuadPart = 0;
+        }
+    }
+
+    g_HsaveCount = 0;
+}
+
+static NTSTATUS AllocateHostSaveAreas(ULONG processorCount)
+{
+    if (processorCount == 0 || processorCount > SVM_MAX_PROCESSORS)
+    {
+        return STATUS_INVALID_PARAMETER;
+    }
+
+    FreeHostSaveAreas();
+
+    for (ULONG i = 0; i < processorCount; ++i)
+    {
+        NTSTATUS status = SvmHsaveAllocate(
+            &g_Hsave[i],
+            &g_HsavePhysicalAddress[i]
+        );
+
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] HSAVE allocation failed for CPU index %lu: 0x%08X\n",
+                i, status);
+            FreeHostSaveAreas();
+            return status;
+        }
+
+        if ((((ULONG_PTR)g_Hsave[i]) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+            (((ULONG64)g_HsavePhysicalAddress[i].QuadPart) &
+                (SVM_VMCB_PAGE_ALIGN - 1)) != 0)
+        {
+            FreeHostSaveAreas();
+            return STATUS_DATATYPE_MISALIGNMENT;
+        }
+
+        ++g_HsaveCount;
+        DbgPrint("[SVM] CPU index %lu HSAVE VA=%p PA=%llX aligned\n",
+            i, g_Hsave[i],
+            (unsigned long long)g_HsavePhysicalAddress[i].QuadPart);
+    }
+
+    return STATUS_SUCCESS;
+}
+
 // ============================================================
 // SVM CPU diagnostic (preserved from the existing project)
 // ============================================================
@@ -232,9 +292,12 @@ static NTSTATUS DispatchDeviceControl(
                 if (NT_SUCCESS(status))
                 {
                     g_VmcbVerified = TRUE;
+                    status = AllocateHostSaveAreas(g_SvmStatus.ProcessorCount);
                 }
-                else
+
+                if (!NT_SUCCESS(status))
                 {
+                    FreeHostSaveAreas();
                     SvmVmcbFree(g_Vmcb);
                     g_Vmcb = nullptr;
                     g_VmcbPhysicalAddress.QuadPart = 0;
@@ -251,6 +314,7 @@ static NTSTATUS DispatchDeviceControl(
     {
         if (g_Vmcb != nullptr)
         {
+            FreeHostSaveAreas();
             SvmVmcbFree(g_Vmcb);
             g_Vmcb = nullptr;
             g_VmcbPhysicalAddress.QuadPart = 0;
@@ -275,6 +339,13 @@ static NTSTATUS DispatchDeviceControl(
         RtlCopyMemory(result, &g_SvmStatus, sizeof(SVM_STATUS));
 
         result->Flags = SVM_FLAG_DRIVER_LOADED;
+
+        if (g_HsaveCount == g_SvmStatus.ProcessorCount &&
+            g_HsaveCount != 0)
+        {
+            result->Flags |= SVM_FLAG_HSAVE_ALLOCATED;
+            result->Flags |= SVM_FLAG_HSAVE_ALIGNED;
+        }
 
         if (g_Vmcb != nullptr)
         {
@@ -324,6 +395,8 @@ static VOID DriverUnload(PDRIVER_OBJECT DriverObject)
         FALSE,
         nullptr
     );
+
+    FreeHostSaveAreas();
 
     if (g_Vmcb != nullptr)
     {
