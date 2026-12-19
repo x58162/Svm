@@ -13,6 +13,7 @@ static SVM_STATUS g_SvmStatus = {};
 static KMUTEX g_VmcbMutex;
 static PSVM_VMCB g_Vmcb = nullptr;
 static PHYSICAL_ADDRESS g_VmcbPhysicalAddress = {};
+static BOOLEAN g_VmcbVerified = FALSE;
 
 // ============================================================
 // SVM CPU diagnostic (preserved from the existing project)
@@ -223,6 +224,23 @@ static NTSTATUS DispatchDeviceControl(
                 &g_Vmcb,
                 &g_VmcbPhysicalAddress
             );
+
+            if (NT_SUCCESS(status))
+            {
+                status = SvmVmcbVerifyLayout(g_Vmcb);
+
+                if (NT_SUCCESS(status))
+                {
+                    g_VmcbVerified = TRUE;
+                }
+                else
+                {
+                    SvmVmcbFree(g_Vmcb);
+                    g_Vmcb = nullptr;
+                    g_VmcbPhysicalAddress.QuadPart = 0;
+                    g_VmcbVerified = FALSE;
+                }
+            }
         }
         else
         {
@@ -236,6 +254,7 @@ static NTSTATUS DispatchDeviceControl(
             SvmVmcbFree(g_Vmcb);
             g_Vmcb = nullptr;
             g_VmcbPhysicalAddress.QuadPart = 0;
+            g_VmcbVerified = FALSE;
             status = STATUS_SUCCESS;
         }
         else
@@ -260,6 +279,11 @@ static NTSTATUS DispatchDeviceControl(
         if (g_Vmcb != nullptr)
         {
             result->Flags |= SVM_FLAG_VMCB_ALLOCATED;
+
+            if (g_VmcbVerified)
+            {
+                result->Flags |= SVM_FLAG_VMCB_VERIFIED;
+            }
 
             if ((((ULONG_PTR)g_Vmcb) & (SVM_VMCB_ALIGNMENT - 1)) == 0 &&
                 (((ULONG64)g_VmcbPhysicalAddress.QuadPart) &
@@ -306,6 +330,7 @@ static VOID DriverUnload(PDRIVER_OBJECT DriverObject)
         SvmVmcbFree(g_Vmcb);
         g_Vmcb = nullptr;
         g_VmcbPhysicalAddress.QuadPart = 0;
+        g_VmcbVerified = FALSE;
     }
 
     KeReleaseMutex(&g_VmcbMutex, FALSE);
