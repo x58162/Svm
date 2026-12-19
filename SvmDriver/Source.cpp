@@ -11,67 +11,98 @@ static PDEVICE_OBJECT g_DeviceObject = nullptr;
 static SVM_STATUS g_SvmStatus = {};
 
 static KMUTEX g_VmcbMutex;
-static PSVM_VMCB g_Vmcb = nullptr;
-static PHYSICAL_ADDRESS g_VmcbPhysicalAddress = {};
-static BOOLEAN g_VmcbVerified = FALSE;
 
-static PVOID g_Hsave[SVM_MAX_PROCESSORS] = {};
-static PHYSICAL_ADDRESS g_HsavePhysicalAddress[SVM_MAX_PROCESSORS] = {};
-static ULONG g_HsaveCount = 0;
+typedef struct _SVM_PROCESSOR_CONTEXT
+{
+    PROCESSOR_NUMBER ProcessorNumber;
+    PSVM_VMCB Vmcb;
+    PHYSICAL_ADDRESS VmcbPhysicalAddress;
+    BOOLEAN VmcbVerified;
+    PVOID Hsave;
+    PHYSICAL_ADDRESS HsavePhysicalAddress;
+} SVM_PROCESSOR_CONTEXT, *PSVM_PROCESSOR_CONTEXT;
 
-static VOID FreeHostSaveAreas()
+static SVM_PROCESSOR_CONTEXT g_ProcessorContexts[SVM_MAX_PROCESSORS] = {};
+static ULONG g_ProcessorContextCount = 0;
+
+static VOID FreeProcessorContexts()
 {
     for (ULONG i = 0; i < SVM_MAX_PROCESSORS; ++i)
     {
-        if (g_Hsave[i] != nullptr)
+        PSVM_PROCESSOR_CONTEXT context = &g_ProcessorContexts[i];
+        if (context->Hsave != nullptr)
         {
-            SvmHsaveFree(g_Hsave[i]);
-            g_Hsave[i] = nullptr;
-            g_HsavePhysicalAddress[i].QuadPart = 0;
+            SvmHsaveFree(context->Hsave);
+            context->Hsave = nullptr;
+            context->HsavePhysicalAddress.QuadPart = 0;
         }
+        if (context->Vmcb != nullptr)
+        {
+            SvmVmcbFree(context->Vmcb);
+            context->Vmcb = nullptr;
+            context->VmcbPhysicalAddress.QuadPart = 0;
+        }
+        context->VmcbVerified = FALSE;
+        RtlZeroMemory(&context->ProcessorNumber, sizeof(context->ProcessorNumber));
     }
-
-    g_HsaveCount = 0;
+    g_ProcessorContextCount = 0;
 }
 
-static NTSTATUS AllocateHostSaveAreas(ULONG processorCount)
+static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
 {
     if (processorCount == 0 || processorCount > SVM_MAX_PROCESSORS)
-    {
         return STATUS_INVALID_PARAMETER;
-    }
 
-    FreeHostSaveAreas();
+    FreeProcessorContexts();
 
     for (ULONG i = 0; i < processorCount; ++i)
     {
-        NTSTATUS status = SvmHsaveAllocate(
-            &g_Hsave[i],
-            &g_HsavePhysicalAddress[i]
-        );
+        PSVM_PROCESSOR_CONTEXT context = &g_ProcessorContexts[i];
+        context->ProcessorNumber.Group = g_SvmStatus.Cpu[i].Group;
+        context->ProcessorNumber.Number = g_SvmStatus.Cpu[i].Number;
 
+        NTSTATUS status = SvmVmcbAllocate(&context->Vmcb, &context->VmcbPhysicalAddress);
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] HSAVE allocation failed for CPU index %lu: 0x%08X\n",
-                i, status);
-            FreeHostSaveAreas();
+            DbgPrint("[SVM] VMCB allocation failed for CPU index %lu: 0x%08X\n", i, status);
+            FreeProcessorContexts();
             return status;
         }
 
-        if ((((ULONG_PTR)g_Hsave[i]) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
-            (((ULONG64)g_HsavePhysicalAddress[i].QuadPart) &
-                (SVM_VMCB_PAGE_ALIGN - 1)) != 0)
+        status = SvmVmcbVerifyLayout(context->Vmcb);
+        if (!NT_SUCCESS(status))
         {
-            FreeHostSaveAreas();
+            DbgPrint("[SVM] VMCB verification failed for CPU index %lu: 0x%08X\n", i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+        context->VmcbVerified = TRUE;
+
+        status = SvmHsaveAllocate(&context->Hsave, &context->HsavePhysicalAddress);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] HSAVE allocation failed for CPU index %lu: 0x%08X\n", i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+
+        if ((((ULONG_PTR)context->Vmcb) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+            (((ULONG64)context->VmcbPhysicalAddress.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+            (((ULONG_PTR)context->Hsave) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+            (((ULONG64)context->HsavePhysicalAddress.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0)
+        {
+            FreeProcessorContexts();
             return STATUS_DATATYPE_MISALIGNMENT;
         }
 
-        ++g_HsaveCount;
-        DbgPrint("[SVM] CPU index %lu HSAVE VA=%p PA=%llX aligned\n",
-            i, g_Hsave[i],
-            (unsigned long long)g_HsavePhysicalAddress[i].QuadPart);
+        ++g_ProcessorContextCount;
+        DbgPrint("[SVM] CPU Group %u Number %u Context %lu\n",
+            context->ProcessorNumber.Group, context->ProcessorNumber.Number, i);
+        DbgPrint("[SVM]   VMCB VA=%p PA=%llX Verified=YES\n",
+            context->Vmcb, (unsigned long long)context->VmcbPhysicalAddress.QuadPart);
+        DbgPrint("[SVM]   HSAVE VA=%p PA=%llX Aligned=YES\n",
+            context->Hsave, (unsigned long long)context->HsavePhysicalAddress.QuadPart);
     }
-
     return STATUS_SUCCESS;
 }
 
@@ -278,32 +309,9 @@ static NTSTATUS DispatchDeviceControl(
 
     if (controlCode == IOCTL_SVM_ALLOCATE_VMCB)
     {
-        if (g_Vmcb == nullptr)
+        if (g_ProcessorContextCount == 0)
         {
-            status = SvmVmcbAllocate(
-                &g_Vmcb,
-                &g_VmcbPhysicalAddress
-            );
-
-            if (NT_SUCCESS(status))
-            {
-                status = SvmVmcbVerifyLayout(g_Vmcb);
-
-                if (NT_SUCCESS(status))
-                {
-                    g_VmcbVerified = TRUE;
-                    status = AllocateHostSaveAreas(g_SvmStatus.ProcessorCount);
-                }
-
-                if (!NT_SUCCESS(status))
-                {
-                    FreeHostSaveAreas();
-                    SvmVmcbFree(g_Vmcb);
-                    g_Vmcb = nullptr;
-                    g_VmcbPhysicalAddress.QuadPart = 0;
-                    g_VmcbVerified = FALSE;
-                }
-            }
+            status = AllocateProcessorContexts(g_SvmStatus.ProcessorCount);
         }
         else
         {
@@ -312,13 +320,9 @@ static NTSTATUS DispatchDeviceControl(
     }
     else if (controlCode == IOCTL_SVM_FREE_VMCB)
     {
-        if (g_Vmcb != nullptr)
+        if (g_ProcessorContextCount != 0)
         {
-            FreeHostSaveAreas();
-            SvmVmcbFree(g_Vmcb);
-            g_Vmcb = nullptr;
-            g_VmcbPhysicalAddress.QuadPart = 0;
-            g_VmcbVerified = FALSE;
+            FreeProcessorContexts();
             status = STATUS_SUCCESS;
         }
         else
@@ -340,27 +344,34 @@ static NTSTATUS DispatchDeviceControl(
 
         result->Flags = SVM_FLAG_DRIVER_LOADED;
 
-        if (g_HsaveCount == g_SvmStatus.ProcessorCount &&
-            g_HsaveCount != 0)
+        if (g_ProcessorContextCount != 0 &&
+            g_ProcessorContextCount == g_SvmStatus.ProcessorCount)
         {
-            result->Flags |= SVM_FLAG_HSAVE_ALLOCATED;
-            result->Flags |= SVM_FLAG_HSAVE_ALIGNED;
-        }
-
-        if (g_Vmcb != nullptr)
-        {
+            BOOLEAN allVmcbVerified = TRUE;
+            BOOLEAN allAligned = TRUE;
             result->Flags |= SVM_FLAG_VMCB_ALLOCATED;
+            result->Flags |= SVM_FLAG_HSAVE_ALLOCATED;
 
-            if (g_VmcbVerified)
+            for (ULONG i = 0; i < g_ProcessorContextCount; ++i)
             {
-                result->Flags |= SVM_FLAG_VMCB_VERIFIED;
+                const SVM_PROCESSOR_CONTEXT* context = &g_ProcessorContexts[i];
+                if (!context->VmcbVerified)
+                    allVmcbVerified = FALSE;
+
+                if (context->Vmcb == nullptr || context->Hsave == nullptr ||
+                    (((ULONG_PTR)context->Vmcb) & (SVM_VMCB_ALIGNMENT - 1)) != 0 ||
+                    (((ULONG64)context->VmcbPhysicalAddress.QuadPart) & (SVM_VMCB_ALIGNMENT - 1)) != 0 ||
+                    (((ULONG_PTR)context->Hsave) & (SVM_VMCB_ALIGNMENT - 1)) != 0 ||
+                    (((ULONG64)context->HsavePhysicalAddress.QuadPart) & (SVM_VMCB_ALIGNMENT - 1)) != 0)
+                    allAligned = FALSE;
             }
 
-            if ((((ULONG_PTR)g_Vmcb) & (SVM_VMCB_ALIGNMENT - 1)) == 0 &&
-                (((ULONG64)g_VmcbPhysicalAddress.QuadPart) &
-                    (SVM_VMCB_ALIGNMENT - 1)) == 0)
+            if (allVmcbVerified)
+                result->Flags |= SVM_FLAG_VMCB_VERIFIED;
+            if (allAligned)
             {
                 result->Flags |= SVM_FLAG_VMCB_ALIGNED;
+                result->Flags |= SVM_FLAG_HSAVE_ALIGNED;
             }
         }
 
@@ -396,15 +407,7 @@ static VOID DriverUnload(PDRIVER_OBJECT DriverObject)
         nullptr
     );
 
-    FreeHostSaveAreas();
-
-    if (g_Vmcb != nullptr)
-    {
-        SvmVmcbFree(g_Vmcb);
-        g_Vmcb = nullptr;
-        g_VmcbPhysicalAddress.QuadPart = 0;
-        g_VmcbVerified = FALSE;
-    }
+    FreeProcessorContexts();
 
     KeReleaseMutex(&g_VmcbMutex, FALSE);
 
