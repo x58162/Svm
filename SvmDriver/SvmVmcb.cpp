@@ -294,11 +294,11 @@ SvmPermissionMapsAllocate(
     *Msrpm = msrpm;
     *MsrpmPhysicalAddress = msrpmPa;
 
-    DbgPrint("[SVM] IOPM storage allocated: VA=%p PA=%llX Size=0x%X (zeroed; not connected)\\n",
+    DbgPrint("[SVM] IOPM storage allocated: VA=%p PA=%llX Size=0x%X (zeroed; not connected)\n",
         iopm, (unsigned long long)iopmPa.QuadPart, SVM_IOPM_SIZE);
-    DbgPrint("[SVM] MSRPM storage allocated: VA=%p PA=%llX Size=0x%X (zeroed; not connected)\\n",
+    DbgPrint("[SVM] MSRPM storage allocated: VA=%p PA=%llX Size=0x%X (zeroed; not connected)\n",
         msrpm, (unsigned long long)msrpmPa.QuadPart, SVM_MSRPM_SIZE);
-    DbgPrint("[SVM] Permission-map storage alignment and mapping PASS\\n");
+    DbgPrint("[SVM] Permission-map storage alignment and mapping PASS\n");
     return STATUS_SUCCESS;
 }
 
@@ -315,14 +315,14 @@ SvmPermissionMapsFree(
     {
         RtlSecureZeroMemory(Msrpm, SVM_MSRPM_SIZE);
         MmFreeContiguousMemory(Msrpm);
-        DbgPrint("[SVM] MSRPM storage released\\n");
+        DbgPrint("[SVM] MSRPM storage released\n");
     }
 
     if (Iopm != nullptr)
     {
         RtlSecureZeroMemory(Iopm, SVM_IOPM_SIZE);
         MmFreeContiguousMemory(Iopm);
-        DbgPrint("[SVM] IOPM storage released\\n");
+        DbgPrint("[SVM] IOPM storage released\n");
     }
 }
 
