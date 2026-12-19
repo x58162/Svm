@@ -5,6 +5,7 @@
 #else
 #include <Windows.h>
 #include <winioctl.h>
+#include <stddef.h>
 #endif
 
 #define SVM_DEVICE_NAME      L"\\Device\\SvmDriver"
