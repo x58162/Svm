@@ -217,6 +217,23 @@ SvmVmcbValidatePreparation(
     _In_ PHYSICAL_ADDRESS HsavePhysicalAddress
     );
 
+#define SVM_IOPM_VALID_BYTES 0x2001
+#define SVM_MSRPM_VALID_BYTES 0x1800
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmPermissionMapsInitialize(
+    _Inout_ PVOID Iopm,
+    _Inout_ PVOID Msrpm
+    );
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmVmcbConfigureInterceptionPolicy(
+    _Inout_ PSVM_VMCB Vmcb,
+    _In_ ULONG MaxAsid
+    );
+
 #define SVM_IOPM_SIZE  0x3000
 #define SVM_MSRPM_SIZE 0x2000
 
