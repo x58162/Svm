@@ -113,7 +113,7 @@ SvmVmcbVerifyLayout(
 
     if (!valid)
     {
-        DbgPrint("[SVM] VMCB field read/write verification FAILED\\n");
+        DbgPrint("[SVM] VMCB field read/write verification FAILED\n");
         return STATUS_DATA_ERROR;
     }
 
