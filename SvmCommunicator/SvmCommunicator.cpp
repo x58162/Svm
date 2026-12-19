@@ -1,7 +1,7 @@
 
 #include <Windows.h>
 #include <cstdio>
-#include "SvmShared.h"
+#include "..\\include\\SvmShared.h"
 
 int main()
 {
