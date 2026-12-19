@@ -145,6 +145,78 @@ SvmIsZeroBytes(
 
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS
+SvmPermissionMapsInitialize(
+    _Inout_ PVOID Iopm,
+    _Inout_ PVOID Msrpm
+    )
+{
+    if (Iopm == nullptr || Msrpm == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    PAGED_CODE();
+
+    // AMD IOPM: 64K+3 valid bits. Set every valid port bit so all
+    // guest IN/OUT accesses are intercepted. Remaining padding stays zero.
+    RtlZeroMemory(Iopm, SVM_IOPM_SIZE);
+    RtlFillMemory(Iopm, 0x2000, 0xFF);
+    static_cast<PUCHAR>(Iopm)[0x2000] = 0x07;
+
+    // AMD MSRPM: three 2KB ranges are defined; the final 2KB is reserved.
+    // Intercept both RDMSR and WRMSR for every mapped MSR. Reserved stays zero.
+    RtlZeroMemory(Msrpm, SVM_MSRPM_SIZE);
+    RtlFillMemory(Msrpm, SVM_MSRPM_VALID_BYTES, 0xFF);
+
+    const PUCHAR iopmBytes = static_cast<PUCHAR>(Iopm);
+    const PUCHAR msrpmBytes = static_cast<PUCHAR>(Msrpm);
+    if (iopmBytes[0] != 0xFF || iopmBytes[0x1FFF] != 0xFF ||
+        iopmBytes[0x2000] != 0x07 || iopmBytes[0x2001] != 0 ||
+        msrpmBytes[0] != 0xFF ||
+        msrpmBytes[SVM_MSRPM_VALID_BYTES - 1] != 0xFF ||
+        msrpmBytes[SVM_MSRPM_VALID_BYTES] != 0)
+        return STATUS_DATA_ERROR;
+
+    DbgPrint("[SVM] IOPM initialized: all 65539 valid port bits intercept; padding zero\\n");
+    DbgPrint("[SVM] MSRPM initialized: all 3 mapped ranges intercept read/write; reserved range zero\\n");
+    return STATUS_SUCCESS;
+}
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmVmcbConfigureInterceptionPolicy(
+    _Inout_ PSVM_VMCB Vmcb,
+    _In_ ULONG MaxAsid
+    )
+{
+    if (Vmcb == nullptr || MaxAsid < 2)
+        return STATUS_INVALID_PARAMETER;
+
+    PAGED_CODE();
+
+    // ASID 0 is reserved for the host. Use guest ASID 1 and request a
+    // full TLB flush on the first VMRUN. Do not mark any VMCB fields clean.
+    Vmcb->Control.GuestAsid = 1;
+    Vmcb->Control.TlbControl = 1;
+
+    // Intercept vector at VMCB offset 0x00C: bit 27 IOIO_PROT,
+    // bit 28 MSR_PROT. The maps above are configured to intercept all.
+    Vmcb->Control.Intercept[3] |= ((1u << 27) | (1u << 28));
+    Vmcb->Control.VmcbCleanBits = 0;
+
+    if (Vmcb->Control.GuestAsid == 0 ||
+        Vmcb->Control.GuestAsid >= MaxAsid ||
+        Vmcb->Control.TlbControl != 1 ||
+        (Vmcb->Control.Intercept[3] & ((1u << 27) | (1u << 28))) !=
+            ((1u << 27) | (1u << 28)) ||
+        Vmcb->Control.VmcbCleanBits != 0)
+        return STATUS_DATA_ERROR;
+
+    DbgPrint("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL IOIO_PROT=ON MSR_PROT=ON\\n",
+        MaxAsid);
+    return STATUS_SUCCESS;
+}
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
 SvmVmcbConnectPermissionMaps(
     _Inout_ PSVM_VMCB Vmcb,
     _In_ PVOID Iopm,
