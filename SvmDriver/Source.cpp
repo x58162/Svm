@@ -772,9 +772,12 @@ NTSTATUS DriverEntry(
     DriverObject->MajorFunction[IRP_MJ_DEVICE_CONTROL] = DispatchDeviceControl;
     DriverObject->DriverUnload = DriverUnload;
 
-    g_DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
-
+    // Keep the device unavailable until the initial CPU diagnostic is complete.
+    // This prevents an early user-mode GET_STATUS from observing a zeroed,
+    // partially initialized SVM_STATUS structure.
     DiagnoseAllProcessors();
+
+    g_DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
 
     DbgPrint("[SvmDriver] Loaded\n");
     return STATUS_SUCCESS;
