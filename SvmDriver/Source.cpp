@@ -435,12 +435,24 @@ static VOID DiagnoseAllProcessors()
     g_SvmStatus.VmcbSize = SVM_VMCB_SIZE;
     g_SvmStatus.VmcbAlignment = SVM_VMCB_ALIGNMENT;
 
-    ULONG processorCount =
+    const ULONG activeProcessorCount =
         KeQueryActiveProcessorCountEx(ALL_PROCESSOR_GROUPS);
 
-    if (processorCount > SVM_MAX_PROCESSORS)
-        processorCount = SVM_MAX_PROCESSORS;
+    // The shared status structure has a fixed CPU array. Do not silently
+    // truncate the machine topology and report a partial scan as complete.
+    if (activeProcessorCount > SVM_MAX_PROCESSORS)
+    {
+        g_SvmStatus.ProcessorCount = SVM_MAX_PROCESSORS;
+        g_SvmStatus.DiagnosticSuccess = FALSE;
+        DbgPrint(
+            "[SVM] Active processor count %lu exceeds supported limit %u; diagnostic skipped.\\n",
+            activeProcessorCount,
+            SVM_MAX_PROCESSORS
+        );
+        return;
+    }
 
+    const ULONG processorCount = activeProcessorCount;
     g_SvmStatus.ProcessorCount = processorCount;
 
     ULONG mappedCount = 0;
@@ -593,7 +605,12 @@ static NTSTATUS DispatchDeviceControl(
 
     if (controlCode == IOCTL_SVM_ALLOCATE_VMCB)
     {
-        if (g_ProcessorContextCount == 0)
+        if (!g_SvmStatus.DiagnosticSuccess ||
+            g_SvmStatus.ProcessorCount == 0)
+        {
+            status = STATUS_DEVICE_NOT_READY;
+        }
+        else if (g_ProcessorContextCount == 0)
         {
             status = AllocateProcessorContexts(g_SvmStatus.ProcessorCount);
         }
