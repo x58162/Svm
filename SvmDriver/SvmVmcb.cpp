@@ -163,7 +163,7 @@ SvmVmcbConnectNpt(
         return STATUS_DATA_ERROR;
     }
 
-    SVM_DETAIL("[SVM][NPT] VMCB NestedCr3 connected to NPT PML4 PA=0x%llX; software linkage verified; VMRUN not executed\\n",
+    SVM_DETAIL("[SVM][NPT] VMCB NestedCr3 connected to NPT PML4 PA=0x%llX; software linkage verified; VMRUN not executed\n",
         (unsigned long long)rootPa);
     return STATUS_SUCCESS;
 }
@@ -277,15 +277,15 @@ SvmVmcbPrepareGuestStateTemplate(
         return STATUS_DATA_ERROR;
     }
 
-    SVM_DETAIL("[SVM][GUEST] VMCB long-mode state template populated: CR3=0x%llX RIP=0x%llX RSP=0x%llX CPL=0\\n",
+    SVM_DETAIL("[SVM][GUEST] VMCB long-mode state template populated: CR3=0x%llX RIP=0x%llX RSP=0x%llX CPL=0\n",
         (unsigned long long)state->Cr3,
         (unsigned long long)state->Rip,
         (unsigned long long)state->Rsp);
-    SVM_DETAIL("[SVM][GUEST] CS=0x%04X SS=0x%04X CR0=0x%llX CR4=0x%llX EFER=0x%llX RFLAGS=0x%llX\\n",
+    SVM_DETAIL("[SVM][GUEST] CS=0x%04X SS=0x%04X CR0=0x%llX CR4=0x%llX EFER=0x%llX RFLAGS=0x%llX\n",
         state->Cs.Selector, state->Ss.Selector,
         (unsigned long long)state->Cr0, (unsigned long long)state->Cr4,
         (unsigned long long)state->Efer, (unsigned long long)state->Rflags);
-    SVM_DETAIL("[SVM][GUEST] Initial state template populated; descriptor-table caches are filled by later stages; VMRUN prohibited\\n");
+    SVM_DETAIL("[SVM][GUEST] Initial state template populated; descriptor-table caches are filled by later stages; VMRUN prohibited\n");
     return STATUS_SUCCESS;
 }
 
@@ -358,8 +358,8 @@ SvmPermissionMapsInitialize(
             SVM_MSRPM_SIZE - SVM_MSRPM_VALID_BYTES))
         return STATUS_DATA_ERROR;
 
-    SVM_DETAIL("[SVM] IOPM initialized: all 65539 valid port bits intercept; padding zero\\n");
-    SVM_DETAIL("[SVM] MSRPM initialized: all 3 mapped ranges intercept read/write; reserved range zero\\n");
+    SVM_DETAIL("[SVM] IOPM initialized: all 65539 valid port bits intercept; padding zero\n");
+    SVM_DETAIL("[SVM] MSRPM initialized: all 3 mapped ranges intercept read/write; reserved range zero\n");
     return STATUS_SUCCESS;
 }
 
@@ -395,7 +395,7 @@ SvmVmcbConfigureInterceptionPolicy(
         Vmcb->Control.VmcbCleanBits != 0)
         return STATUS_DATA_ERROR;
 
-    SVM_DETAIL("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL VMMCALL=ON HLT=ON IOIO_PROT=ON MSR_PROT=ON\\n",
+    SVM_DETAIL("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL VMMCALL=ON HLT=ON IOIO_PROT=ON MSR_PROT=ON\n",
         MaxAsid);
     return STATUS_SUCCESS;
 }
@@ -440,7 +440,7 @@ SvmVmcbConnectPermissionMaps(
         return STATUS_DATA_ERROR;
     }
 
-    SVM_DETAIL("[SVM] VMCB permission maps connected: IOPM_PA=0x%llX MSRPM_PA=0x%llX (not VMRUN-ready)\\n",
+    SVM_DETAIL("[SVM] VMCB permission maps connected: IOPM_PA=0x%llX MSRPM_PA=0x%llX (not VMRUN-ready)\n",
         (unsigned long long)iopmPa,
         (unsigned long long)msrpmPa);
     return STATUS_SUCCESS;
@@ -470,7 +470,7 @@ SvmVmcbValidatePreparation(
         (vmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
         (hsavePa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0)
     {
-        DbgPrint("[SVM] PREPARE CHECK FAILED: virtual/physical alignment\\n");
+        DbgPrint("[SVM] PREPARE CHECK FAILED: virtual/physical alignment\n");
         return STATUS_DATATYPE_MISALIGNMENT;
     }
 
@@ -479,13 +479,13 @@ SvmVmcbValidatePreparation(
     if (actualVmcbPa.QuadPart != VmcbPhysicalAddress.QuadPart ||
         actualHsavePa.QuadPart != HsavePhysicalAddress.QuadPart)
     {
-        DbgPrint("[SVM] PREPARE CHECK FAILED: physical address mismatch\\n");
+        DbgPrint("[SVM] PREPARE CHECK FAILED: physical address mismatch\n");
         return STATUS_DATA_ERROR;
     }
 
     if (vmcbPa == hsavePa)
     {
-        DbgPrint("[SVM] PREPARE CHECK FAILED: VMCB and HSAVE share a page\\n");
+        DbgPrint("[SVM] PREPARE CHECK FAILED: VMCB and HSAVE share a page\n");
         return STATUS_DATA_ERROR;
     }
 
@@ -511,14 +511,14 @@ SvmVmcbValidatePreparation(
 
     if (!reservedZero)
     {
-        DbgPrint("[SVM] PREPARE CHECK FAILED: reserved VMCB fields are nonzero\\n");
+        DbgPrint("[SVM] PREPARE CHECK FAILED: reserved VMCB fields are nonzero\n");
         return STATUS_DATA_ERROR;
     }
 
-    SVM_DETAIL("[SVM] PREPARE CHECK: VMCB/HSAVE alignment PASS\\n");
-    SVM_DETAIL("[SVM] PREPARE CHECK: physical address mapping PASS\\n");
-    SVM_DETAIL("[SVM] PREPARE CHECK: VMCB reserved fields zero PASS\\n");
-    SVM_DETAIL("[SVM] PREPARE CHECK PASSED (not VMRUN-ready)\\n");
+    SVM_DETAIL("[SVM] PREPARE CHECK: VMCB/HSAVE alignment PASS\n");
+    SVM_DETAIL("[SVM] PREPARE CHECK: physical address mapping PASS\n");
+    SVM_DETAIL("[SVM] PREPARE CHECK: VMCB reserved fields zero PASS\n");
+    SVM_DETAIL("[SVM] PREPARE CHECK PASSED (not VMRUN-ready)\n");
     return STATUS_SUCCESS;
 }
 
