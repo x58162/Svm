@@ -195,3 +195,22 @@ placeholders and no runnable guest frame or complete guest transition exists.
   the top of the current Guest stack; no IST handlers or I/O bitmap are installed.
 - IDTR remains unset. This stage does not provide interrupt/exception handlers,
   does not enable EFER.SVME, does not program VM_HSAVE_PA, and never executes VMRUN.
+
+
+## Guest IDT and exception-stub preparation (non-runnable stage)
+
+- Added `SvmGuestIdt.h/.cpp` and a dedicated, page-aligned 4-KiB Guest IDT
+  backing page at Guest GVA `0x402000`. The IDT contains 256 16-byte
+  interrupt-gate descriptors (selector `0x08`, IST 0, attributes `0x8E`).
+- Added a corresponding Guest PTE and NPT GPA-to-HPA mapping. The IDT page is
+  read-only and NX; the existing code page contains the small executable stubs.
+- Each vector has a stub that normalizes the CPU error-code/no-error-code stack
+  shape, then branches to a shared CPL0 epilogue that removes the two synthetic
+  words and executes IRETQ. The VMCB IDTR base and limit are populated and
+  checked.
+- These are minimal structural demonstration stubs only: they do not save
+  general-purpose registers, dispatch exception semantics, support privilege
+  transitions, or implement a production interrupt controller. No exception or
+  interrupt has been delivered to this code in hardware.
+- EFER.SVME remains disabled, VM_HSAVE_PA is not programmed, NestedPaging is
+  not activated, and VMRUN is not executed.
