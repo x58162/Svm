@@ -489,8 +489,8 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         }
         DbgPrint("[SVM][NPT] Six Guest GPA-to-HPA mappings plus IDT page and four-level walks PASS for CPU index %lu\\n", i);
 
-        // GuestMemory.GuestCr3 is a synthetic GPA backed by the six pages
-        // mapped above. It remains model/preparation data and is deliberately
+        // GuestMemory.GuestCr3 is a synthetic GPA backed by the seven mapped pages
+        // above. It remains model/preparation data and is deliberately
         // NOT copied into VMCB.StateSave.CR3; no runnable guest frame exists.
         // Populate a clearly marked VMCB Guest State template using the
         // dedicated Guest address-space values. This is not VMRUN-ready:
