@@ -981,7 +981,7 @@ static VOID DriverUnload(PDRIVER_OBJECT DriverObject)
     UNREFERENCED_PARAMETER(DriverObject);
     PAGED_CODE();
 
-    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "[SvmDriver] Unloading\n");
+    SVM_EVENT("[SVM][LIFECYCLE] DriverUnload entered\\n");
 
     KeWaitForSingleObject(
         &g_VmcbMutex,
@@ -1005,7 +1005,7 @@ static VOID DriverUnload(PDRIVER_OBJECT DriverObject)
         g_DeviceObject = nullptr;
     }
 
-    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "[SvmDriver] Unloaded\n");
+    SVM_EVENT("[SVM][LIFECYCLE] DriverUnload completed\\n");
 }
 
 // ============================================================
@@ -1019,6 +1019,9 @@ NTSTATUS DriverEntry(
     )
 {
     UNREFERENCED_PARAMETER(RegistryPath);
+
+    // This must be the first driver-owned message: it proves DriverEntry ran.
+    SVM_EVENT("[SVM][LIFECYCLE] DriverEntry entered\\n");
 
     KeInitializeMutex(&g_VmcbMutex, 0);
 
@@ -1040,7 +1043,7 @@ NTSTATUS DriverEntry(
 
     if (!NT_SUCCESS(status))
     {
-        DbgPrint("[SvmDriver] IoCreateDevice failed: 0x%08X\n", status);
+        SVM_EVENT("[SVM][ERROR] IoCreateDevice failed: 0x%08X\\n", status);
         return status;
     }
 
@@ -1048,6 +1051,7 @@ NTSTATUS DriverEntry(
 
     if (!NT_SUCCESS(status))
     {
+        SVM_EVENT("[SVM][ERROR] IoCreateSymbolicLink failed: 0x%08X\\n", status);
         IoDeleteDevice(g_DeviceObject);
         g_DeviceObject = nullptr;
         return status;
@@ -1065,6 +1069,13 @@ NTSTATUS DriverEntry(
 
     g_DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
 
-    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "[SvmDriver] Loaded; verbose diagnostics OFF\n");
+    SVM_EVENT("[SVM][LIFECYCLE] DriverEntry completed; device initialized; verbose trace %s\\n",
+        
+#if defined(SVM_VERBOSE_LOG)
+        "ON"
+#else
+        "OFF"
+#endif
+    );
     return STATUS_SUCCESS;
 }
