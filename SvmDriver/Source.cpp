@@ -1,4 +1,4 @@
-#include <ntddk.h>
+﻿#include <ntddk.h>
 #include "SvmLog.h"
 #include <intrin.h>
 
@@ -789,7 +789,7 @@ static VOID DiagnoseAllProcessors()
                     cpu->NripsSupported ? "YES" : "NO",
                     cpu->MsrReadSuccess ? "OK" : "FAILED",
                     (unsigned long long)cpu->Efer,
-                    (unsigned long long)cpu->VmCr");
+                    (unsigned long long)cpu->VmCr);
             }
         }
         if (differentCpuCount == 0)
@@ -1077,3 +1077,4 @@ NTSTATUS DriverEntry(
 #endif
     return STATUS_SUCCESS;
 }
+
