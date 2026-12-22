@@ -167,7 +167,7 @@ SvmGuestIdtBuildAndVerify(
         (unsigned long long)firstHandler,
         (unsigned long long)lastHandler,
         (unsigned long long)(GuestMemory->GuestCodeGva + commonHandlerOffset),
-        cursor - SVM_GUEST_EXCEPTION_STUB_BASE);
+        (ULONG)(cursor - (ULONG)SVM_GUEST_EXCEPTION_STUB_BASE));
     DbgPrint("[SVM][IDT] CPL0-only minimal IRETQ stub; no hardware delivery test; VMRUN prohibited\n");
     return STATUS_SUCCESS;
 }
