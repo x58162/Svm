@@ -11,3 +11,11 @@
 #else
 #define SVM_TRACE(...) ((void)0)
 #endif
+
+// Per-CPU construction details are intentionally quiet in normal builds.
+// Define SVM_VERBOSE_DETAIL only when investigating one selected CPU.
+#if defined(SVM_VERBOSE_DETAIL)
+#define SVM_DETAIL(...) DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, __VA_ARGS__)
+#else
+#define SVM_DETAIL(...) ((void)0)
+#endif

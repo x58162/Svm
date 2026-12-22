@@ -345,7 +345,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         }
         context->SvmAllowed = TRUE;
 
-        SVM_TRACE(
+        SVM_DETAIL(
             "[SVM] CPU G%u:N%u original EFER=0x%llX SVME=%s VM_HSAVE_PA=0x%llX VM_CR=0x%llX SVM allowed\n",
             context->ProcessorNumber.Group,
             context->ProcessorNumber.Number,
@@ -555,7 +555,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             FreeProcessorContexts();
             return status;
         }
-        SVM_TRACE("[SVM][NPT] Seven Guest GPA-to-HPA mappings and four-level walks PASS for CPU index %lu\n", i);
+        SVM_DETAIL("[SVM][NPT] Seven Guest GPA-to-HPA mappings and four-level walks PASS for CPU index %lu\n", i);
 
         // GuestMemory.GuestCr3 is a synthetic GPA backed by the seven mapped pages
         // above. It remains model/preparation data and is deliberately
@@ -616,11 +616,11 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         }
 
         ++g_ProcessorContextCount;
-        SVM_TRACE("[SVM] CPU Group %u Number %u Context %lu\n",
+        SVM_DETAIL("[SVM] CPU Group %u Number %u Context %lu\n",
             context->ProcessorNumber.Group, context->ProcessorNumber.Number, i);
-        SVM_TRACE("[SVM]   VMCB VA=%p PA=%llX Verified=YES\n",
+        SVM_DETAIL("[SVM]   VMCB VA=%p PA=%llX Verified=YES\n",
             context->Vmcb, (unsigned long long)context->VmcbPhysicalAddress.QuadPart);
-        SVM_TRACE("[SVM]   HSAVE VA=%p PA=%llX Aligned=YES\n",
+        SVM_DETAIL("[SVM]   HSAVE VA=%p PA=%llX Aligned=YES\n",
             context->Hsave, (unsigned long long)context->HsavePhysicalAddress.QuadPart);
     }
     return STATUS_SUCCESS;
@@ -752,50 +752,51 @@ static VOID DiagnoseAllProcessors()
     g_SvmStatus.DiagnosticSuccess =
         (processorCount != 0 && successfulCount == processorCount);
 
-    SVM_TRACE("\n========== ALL CPU SVM DIAGNOSTIC ==========\n");
-    SVM_TRACE("[SVM] Processor Count: %lu\n", processorCount);
-    SVM_TRACE("[SVM] IPI Callback Count: %lu / %lu\n",
-        successfulCount, processorCount);
+    SVM_TRACE("\n========== SVM CPU SUMMARY ==========\n");
+    SVM_TRACE("[SVM] CPU callbacks: %lu/%lu\n", successfulCount, processorCount);
 
-    for (ULONG i = 0; i < processorCount; ++i)
+    if (processorCount != 0)
     {
-        SVM_CPU_STATUS* cpu = &g_SvmStatus.Cpu[i];
+        const SVM_CPU_STATUS* base = &g_SvmStatus.Cpu[0];
+        SVM_TRACE("[SVM] Common profile: SVM=%s Rev=%lu ASID=%lu NPT=%s NRIPS=%s\n",
+            base->SvmSupported ? "YES" : "NO",
+            base->SvmRevision,
+            base->MaxAsid,
+            base->NptSupported ? "YES" : "NO",
+            base->NripsSupported ? "YES" : "NO");
 
-        if (!g_DiagnosticProcessorSeen[i])
+        ULONG differentCpuCount = 0;
+        for (ULONG i = 0; i < processorCount; ++i)
         {
-            SVM_TRACE("[SVM] CPU index %lu callback NOT EXECUTED\n", i);
-            continue;
+            const SVM_CPU_STATUS* cpu = &g_SvmStatus.Cpu[i];
+            if (!g_DiagnosticProcessorSeen[i] ||
+                cpu->SvmSupported != base->SvmSupported ||
+                cpu->SvmRevision != base->SvmRevision ||
+                cpu->MaxAsid != base->MaxAsid ||
+                cpu->NptSupported != base->NptSupported ||
+                cpu->NripsSupported != base->NripsSupported ||
+                cpu->MsrReadSuccess != base->MsrReadSuccess ||
+                (cpu->MsrReadSuccess &&
+                    (cpu->Efer != base->Efer || cpu->VmCr != base->VmCr)))
+            {
+                ++differentCpuCount;
+                SVM_TRACE("[SVM][DIFF] CPU index=%lu G%u:N%u callback=%s SVM=%s Rev=%lu ASID=%lu NPT=%s NRIPS=%s MSR=%s EFER=0x%llX VM_CR=0x%llX\n",
+                    i, cpu->Group, cpu->Number,
+                    g_DiagnosticProcessorSeen[i] ? "YES" : "NO",
+                    cpu->SvmSupported ? "YES" : "NO",
+                    cpu->SvmRevision, cpu->MaxAsid,
+                    cpu->NptSupported ? "YES" : "NO",
+                    cpu->NripsSupported ? "YES" : "NO",
+                    cpu->MsrReadSuccess ? "OK" : "FAILED",
+                    (unsigned long long)cpu->Efer,
+                    (unsigned long long)cpu->VmCr");
+            }
         }
-
-        SVM_TRACE(
-            "[SVM] CPU %lu Group %u Number %u | IPI CALLBACK YES | SVM %s | Rev %lu | ASID %lu | NPT %s | NRIPS %s\n",
-            i,
-            cpu->Group,
-            cpu->Number,
-            cpu->SvmSupported ? "YES" : "NO",
-            cpu->SvmRevision,
-            cpu->MaxAsid,
-            cpu->NptSupported ? "YES" : "NO",
-            cpu->NripsSupported ? "YES" : "NO"
-        );
-
-        if (cpu->MsrReadSuccess)
-        {
-            SVM_TRACE(
-                "[SVM] EFER=0x%llX SVME=%s VM_CR=0x%llX SVMDIS=%s LOCK=%s\n",
-                cpu->Efer,
-                (cpu->Efer & (1ULL << 12)) ? "ENABLED" : "DISABLED",
-                cpu->VmCr,
-                (cpu->VmCr & (1ULL << 4)) ? "BLOCKED" : "ALLOWED",
-                (cpu->VmCr & (1ULL << 3)) ? "LOCKED" : "UNLOCKED"
-            );
-        }
+        if (differentCpuCount == 0)
+            SVM_TRACE("[SVM] All %lu CPUs have identical capability/MSR-read status.\n", processorCount);
         else
-        {
-            DbgPrint("[SVM] MSR READ FAILED\n");
-        }
+            SVM_TRACE("[SVM] CPUs with differences or read failures: %lu/%lu\n", differentCpuCount, processorCount);
     }
-
     SVM_TRACE("========== DIAGNOSTIC COMPLETE ==========\n");
 }
 

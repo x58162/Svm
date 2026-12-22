@@ -57,7 +57,7 @@ SvmVmcbAllocate(
     *Vmcb = buffer;
     *PhysicalAddress = physicalAddress;
 
-    SVM_TRACE(
+    SVM_DETAIL(
         "[SVM] VMCB allocated: VA=%p PA=%llX Size=0x1000\n",
         buffer,
         (unsigned long long)physicalAddress.QuadPart
@@ -118,7 +118,7 @@ SvmVmcbVerifyLayout(
         return STATUS_DATA_ERROR;
     }
 
-    SVM_TRACE(
+    SVM_DETAIL(
         "[SVM] VMCB field read/write verification PASSED "
         "(ASID/TSC/EFER/RIP/RSP)\n"
     );
@@ -215,15 +215,15 @@ SvmVmcbPrepareGuestStateTemplate(
         return STATUS_DATA_ERROR;
     }
 
-    SVM_TRACE("[SVM][GUEST] VMCB long-mode state template populated: CR3=0x%llX RIP=0x%llX RSP=0x%llX CPL=0\\n",
+    SVM_DETAIL("[SVM][GUEST] VMCB long-mode state template populated: CR3=0x%llX RIP=0x%llX RSP=0x%llX CPL=0\\n",
         (unsigned long long)state->Cr3,
         (unsigned long long)state->Rip,
         (unsigned long long)state->Rsp);
-    SVM_TRACE("[SVM][GUEST] CS=0x%04X SS=0x%04X CR0=0x%llX CR4=0x%llX EFER=0x%llX RFLAGS=0x%llX\\n",
+    SVM_DETAIL("[SVM][GUEST] CS=0x%04X SS=0x%04X CR0=0x%llX CR4=0x%llX EFER=0x%llX RFLAGS=0x%llX\\n",
         state->Cs.Selector, state->Ss.Selector,
         (unsigned long long)state->Cr0, (unsigned long long)state->Cr4,
         (unsigned long long)state->Efer, (unsigned long long)state->Rflags);
-    SVM_TRACE("[SVM][GUEST] Initial state template populated; descriptor-table caches are filled by later stages; VMRUN prohibited\\n");
+    SVM_DETAIL("[SVM][GUEST] Initial state template populated; descriptor-table caches are filled by later stages; VMRUN prohibited\\n");
     return STATUS_SUCCESS;
 }
 
@@ -296,8 +296,8 @@ SvmPermissionMapsInitialize(
             SVM_MSRPM_SIZE - SVM_MSRPM_VALID_BYTES))
         return STATUS_DATA_ERROR;
 
-    SVM_TRACE("[SVM] IOPM initialized: all 65539 valid port bits intercept; padding zero\\n");
-    SVM_TRACE("[SVM] MSRPM initialized: all 3 mapped ranges intercept read/write; reserved range zero\\n");
+    SVM_DETAIL("[SVM] IOPM initialized: all 65539 valid port bits intercept; padding zero\\n");
+    SVM_DETAIL("[SVM] MSRPM initialized: all 3 mapped ranges intercept read/write; reserved range zero\\n");
     return STATUS_SUCCESS;
 }
 
@@ -331,7 +331,7 @@ SvmVmcbConfigureInterceptionPolicy(
         Vmcb->Control.VmcbCleanBits != 0)
         return STATUS_DATA_ERROR;
 
-    SVM_TRACE("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL IOIO_PROT=ON MSR_PROT=ON\\n",
+    SVM_DETAIL("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL IOIO_PROT=ON MSR_PROT=ON\\n",
         MaxAsid);
     return STATUS_SUCCESS;
 }
@@ -376,7 +376,7 @@ SvmVmcbConnectPermissionMaps(
         return STATUS_DATA_ERROR;
     }
 
-    SVM_TRACE("[SVM] VMCB permission maps connected: IOPM_PA=0x%llX MSRPM_PA=0x%llX (not VMRUN-ready)\\n",
+    SVM_DETAIL("[SVM] VMCB permission maps connected: IOPM_PA=0x%llX MSRPM_PA=0x%llX (not VMRUN-ready)\\n",
         (unsigned long long)iopmPa,
         (unsigned long long)msrpmPa);
     return STATUS_SUCCESS;
@@ -451,10 +451,10 @@ SvmVmcbValidatePreparation(
         return STATUS_DATA_ERROR;
     }
 
-    SVM_TRACE("[SVM] PREPARE CHECK: VMCB/HSAVE alignment PASS\\n");
-    SVM_TRACE("[SVM] PREPARE CHECK: physical address mapping PASS\\n");
-    SVM_TRACE("[SVM] PREPARE CHECK: VMCB reserved fields zero PASS\\n");
-    SVM_TRACE("[SVM] PREPARE CHECK PASSED (not VMRUN-ready)\\n");
+    SVM_DETAIL("[SVM] PREPARE CHECK: VMCB/HSAVE alignment PASS\\n");
+    SVM_DETAIL("[SVM] PREPARE CHECK: physical address mapping PASS\\n");
+    SVM_DETAIL("[SVM] PREPARE CHECK: VMCB reserved fields zero PASS\\n");
+    SVM_DETAIL("[SVM] PREPARE CHECK PASSED (not VMRUN-ready)\\n");
     return STATUS_SUCCESS;
 }
 
@@ -533,11 +533,11 @@ SvmPermissionMapsAllocate(
     *Msrpm = msrpm;
     *MsrpmPhysicalAddress = msrpmPa;
 
-    SVM_TRACE("[SVM] IOPM storage allocated: VA=%p PA=%llX Size=0x%X (backing storage allocated)\n",
+    SVM_DETAIL("[SVM] IOPM storage allocated: VA=%p PA=%llX Size=0x%X (backing storage allocated)\n",
         iopm, (unsigned long long)iopmPa.QuadPart, SVM_IOPM_SIZE);
-    SVM_TRACE("[SVM] MSRPM storage allocated: VA=%p PA=%llX Size=0x%X (backing storage allocated)\n",
+    SVM_DETAIL("[SVM] MSRPM storage allocated: VA=%p PA=%llX Size=0x%X (backing storage allocated)\n",
         msrpm, (unsigned long long)msrpmPa.QuadPart, SVM_MSRPM_SIZE);
-    SVM_TRACE("[SVM] Permission-map storage alignment and mapping PASS\n");
+    SVM_DETAIL("[SVM] Permission-map storage alignment and mapping PASS\n");
     return STATUS_SUCCESS;
 }
 
@@ -554,14 +554,14 @@ SvmPermissionMapsFree(
     {
         RtlSecureZeroMemory(Msrpm, SVM_MSRPM_SIZE);
         MmFreeContiguousMemory(Msrpm);
-        SVM_TRACE("[SVM] MSRPM storage released\n");
+        SVM_DETAIL("[SVM] MSRPM storage released\n");
     }
 
     if (Iopm != nullptr)
     {
         RtlSecureZeroMemory(Iopm, SVM_IOPM_SIZE);
         MmFreeContiguousMemory(Iopm);
-        SVM_TRACE("[SVM] IOPM storage released\n");
+        SVM_DETAIL("[SVM] IOPM storage released\n");
     }
 }
 
@@ -579,66 +579,66 @@ SvmVmcbReportGuestState(
 
     // Read-only snapshot. This routine deliberately does not initialize
     // guest registers or claim that this VMCB is ready for VMRUN.
-    SVM_TRACE("[SVM] Guest State snapshot (read-only; no initialization):\n");
-    SVM_TRACE("[SVM]   EFER=0x%llX CR0=0x%llX CR3=0x%llX CR4=0x%llX\n",
+    SVM_DETAIL("[SVM] Guest State snapshot (read-only; no initialization):\n");
+    SVM_DETAIL("[SVM]   EFER=0x%llX CR0=0x%llX CR3=0x%llX CR4=0x%llX\n",
         (unsigned long long)Vmcb->StateSave.Efer,
         (unsigned long long)Vmcb->StateSave.Cr0,
         (unsigned long long)Vmcb->StateSave.Cr3,
         (unsigned long long)Vmcb->StateSave.Cr4);
-    SVM_TRACE("[SVM]   RFLAGS=0x%llX RIP=0x%llX RSP=0x%llX RAX=0x%llX CPL=%u\n",
+    SVM_DETAIL("[SVM]   RFLAGS=0x%llX RIP=0x%llX RSP=0x%llX RAX=0x%llX CPL=%u\n",
         (unsigned long long)Vmcb->StateSave.Rflags,
         (unsigned long long)Vmcb->StateSave.Rip,
         (unsigned long long)Vmcb->StateSave.Rsp,
         (unsigned long long)Vmcb->StateSave.Rax,
         Vmcb->StateSave.Cpl);
 
-    SVM_TRACE("[SVM] Guest Segments (Selector/Attributes/Limit/Base):\n");
-    SVM_TRACE("[SVM]   ES   %04X / %04X / %08X / %016llX\n",
+    SVM_DETAIL("[SVM] Guest Segments (Selector/Attributes/Limit/Base):\n");
+    SVM_DETAIL("[SVM]   ES   %04X / %04X / %08X / %016llX\n",
         Vmcb->StateSave.Es.Selector, Vmcb->StateSave.Es.Attributes,
         Vmcb->StateSave.Es.Limit, (unsigned long long)Vmcb->StateSave.Es.Base);
-    SVM_TRACE("[SVM]   CS   %04X / %04X / %08X / %016llX\n",
+    SVM_DETAIL("[SVM]   CS   %04X / %04X / %08X / %016llX\n",
         Vmcb->StateSave.Cs.Selector, Vmcb->StateSave.Cs.Attributes,
         Vmcb->StateSave.Cs.Limit, (unsigned long long)Vmcb->StateSave.Cs.Base);
-    SVM_TRACE("[SVM]   SS   %04X / %04X / %08X / %016llX\n",
+    SVM_DETAIL("[SVM]   SS   %04X / %04X / %08X / %016llX\n",
         Vmcb->StateSave.Ss.Selector, Vmcb->StateSave.Ss.Attributes,
         Vmcb->StateSave.Ss.Limit, (unsigned long long)Vmcb->StateSave.Ss.Base);
-    SVM_TRACE("[SVM]   DS   %04X / %04X / %08X / %016llX\n",
+    SVM_DETAIL("[SVM]   DS   %04X / %04X / %08X / %016llX\n",
         Vmcb->StateSave.Ds.Selector, Vmcb->StateSave.Ds.Attributes,
         Vmcb->StateSave.Ds.Limit, (unsigned long long)Vmcb->StateSave.Ds.Base);
-    SVM_TRACE("[SVM]   FS   %04X / %04X / %08X / %016llX\n",
+    SVM_DETAIL("[SVM]   FS   %04X / %04X / %08X / %016llX\n",
         Vmcb->StateSave.Fs.Selector, Vmcb->StateSave.Fs.Attributes,
         Vmcb->StateSave.Fs.Limit, (unsigned long long)Vmcb->StateSave.Fs.Base);
-    SVM_TRACE("[SVM]   GS   %04X / %04X / %08X / %016llX\n",
+    SVM_DETAIL("[SVM]   GS   %04X / %04X / %08X / %016llX\n",
         Vmcb->StateSave.Gs.Selector, Vmcb->StateSave.Gs.Attributes,
         Vmcb->StateSave.Gs.Limit, (unsigned long long)Vmcb->StateSave.Gs.Base);
-    SVM_TRACE("[SVM]   LDTR %04X / %04X / %08X / %016llX\n",
+    SVM_DETAIL("[SVM]   LDTR %04X / %04X / %08X / %016llX\n",
         Vmcb->StateSave.Ldtr.Selector, Vmcb->StateSave.Ldtr.Attributes,
         Vmcb->StateSave.Ldtr.Limit, (unsigned long long)Vmcb->StateSave.Ldtr.Base);
-    SVM_TRACE("[SVM]   TR   %04X / %04X / %08X / %016llX\n",
+    SVM_DETAIL("[SVM]   TR   %04X / %04X / %08X / %016llX\n",
         Vmcb->StateSave.Tr.Selector, Vmcb->StateSave.Tr.Attributes,
         Vmcb->StateSave.Tr.Limit, (unsigned long long)Vmcb->StateSave.Tr.Base);
-    SVM_TRACE("[SVM]   GDTR base=0x%llX limit=0x%X | IDTR base=0x%llX limit=0x%X\n",
+    SVM_DETAIL("[SVM]   GDTR base=0x%llX limit=0x%X | IDTR base=0x%llX limit=0x%X\n",
         (unsigned long long)Vmcb->StateSave.Gdtr.Base,
         Vmcb->StateSave.Gdtr.Limit,
         (unsigned long long)Vmcb->StateSave.Idtr.Base,
         Vmcb->StateSave.Idtr.Limit);
 
-    SVM_TRACE("[SVM] VMCB Control snapshot (read-only):\n");
-    SVM_TRACE("[SVM]   ASID=%lu TLBControl=0x%X CleanBits=0x%08X Intercept[3]=0x%08X\n",
+    SVM_DETAIL("[SVM] VMCB Control snapshot (read-only):\n");
+    SVM_DETAIL("[SVM]   ASID=%lu TLBControl=0x%X CleanBits=0x%08X Intercept[3]=0x%08X\n",
         Vmcb->Control.GuestAsid,
         Vmcb->Control.TlbControl,
         Vmcb->Control.VmcbCleanBits,
         Vmcb->Control.Intercept[3]);
-    SVM_TRACE("[SVM]   IOPM_BASE_PA=0x%llX MSRPM_BASE_PA=0x%llX TSC_OFFSET=0x%llX\n",
+    SVM_DETAIL("[SVM]   IOPM_BASE_PA=0x%llX MSRPM_BASE_PA=0x%llX TSC_OFFSET=0x%llX\n",
         (unsigned long long)Vmcb->Control.IopmBasePa,
         (unsigned long long)Vmcb->Control.MsrpmBasePa,
         (unsigned long long)Vmcb->Control.TscOffset);
-    SVM_TRACE("[SVM]   NestedControl=0x%llX NestedCR3=0x%llX EventInjection=0x%llX NextRIP=0x%llX\n",
+    SVM_DETAIL("[SVM]   NestedControl=0x%llX NestedCR3=0x%llX EventInjection=0x%llX NextRIP=0x%llX\n",
         (unsigned long long)Vmcb->Control.NestedControl,
         (unsigned long long)Vmcb->Control.NestedCr3,
         (unsigned long long)Vmcb->Control.EventInjection,
         (unsigned long long)Vmcb->Control.NextRip);
-    SVM_TRACE("[SVM] Guest state remains uninitialized; VMRUN is not permitted at this stage.\n");
+    SVM_DETAIL("[SVM] Guest state remains uninitialized; VMRUN is not permitted at this stage.\n");
 }
 
 _IRQL_requires_(PASSIVE_LEVEL)
@@ -657,7 +657,7 @@ SvmVmcbFree(
     RtlSecureZeroMemory(Vmcb, SVM_VMCB_PAGE_SIZE);
     MmFreeContiguousMemory(Vmcb);
 
-    SVM_TRACE("[SVM] VMCB memory released\n");
+    SVM_DETAIL("[SVM] VMCB memory released\n");
 }
 
 
@@ -715,7 +715,7 @@ SvmHsaveAllocate(
     *Hsave = buffer;
     *PhysicalAddress = physicalAddress;
 
-    SVM_TRACE("[SVM] Host Save Area allocated: VA=%p PA=%llX Size=0x1000\n",
+    SVM_DETAIL("[SVM] Host Save Area allocated: VA=%p PA=%llX Size=0x1000\n",
         buffer, (unsigned long long)physicalAddress.QuadPart);
     return STATUS_SUCCESS;
 }
@@ -734,5 +734,5 @@ SvmHsaveFree(
     PAGED_CODE();
     RtlSecureZeroMemory(Hsave, SVM_VMCB_PAGE_SIZE);
     MmFreeContiguousMemory(Hsave);
-    SVM_TRACE("[SVM] Host Save Area released\n");
+    SVM_DETAIL("[SVM] Host Save Area released\n");
 }

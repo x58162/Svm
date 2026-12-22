@@ -117,7 +117,7 @@ SvmNptMapPage(
             (EntryFlags & (SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER | SVM_NPT_NO_EXECUTE)))
         return STATUS_DATA_ERROR;
 
-    SVM_TRACE("[SVM][NPT] GPA page 0x%llX -> HPA page 0x%llX flags=0x%llX PASS\\n",
+    SVM_DETAIL("[SVM][NPT] GPA page 0x%llX -> HPA page 0x%llX flags=0x%llX PASS\\n",
         (unsigned long long)GuestPhysicalAddress,
         (unsigned long long)HostPhysicalAddress.QuadPart,
         (unsigned long long)EntryFlags);
@@ -312,17 +312,17 @@ SvmNptBuildAndVerify(
     }
 
     Context->Verified = TRUE;
-    SVM_TRACE("[SVM][NPT] Four-level 4-KiB table build PASS\n");
-    SVM_TRACE("[SVM][NPT] GPA=0x%llX indexes PML4=%lu PDPT=%lu PD=%lu PT=%lu\n",
+    SVM_DETAIL("[SVM][NPT] Four-level 4-KiB table build PASS\n");
+    SVM_DETAIL("[SVM][NPT] GPA=0x%llX indexes PML4=%lu PDPT=%lu PD=%lu PT=%lu\n",
         (unsigned long long)TestGpa, pml4Index, pdptIndex, pdIndex, ptIndex);
-    SVM_TRACE("[SVM][NPT] PML4 PA=0x%llX PDPT PA=0x%llX PD PA=0x%llX PT PA=0x%llX\n",
+    SVM_DETAIL("[SVM][NPT] PML4 PA=0x%llX PDPT PA=0x%llX PD PA=0x%llX PT PA=0x%llX\n",
         (unsigned long long)Context->Pml4PhysicalAddress.QuadPart,
         (unsigned long long)Context->PdptPhysicalAddress.QuadPart,
         (unsigned long long)Context->PdPhysicalAddress.QuadPart,
         (unsigned long long)Context->PtPhysicalAddress.QuadPart);
-    SVM_TRACE("[SVM][NPT] Leaf maps GPA page to backing HPA page=0x%llX; RW+USER and execute-allowed verification PASS\n",
+    SVM_DETAIL("[SVM][NPT] Leaf maps GPA page to backing HPA page=0x%llX; RW+USER and execute-allowed verification PASS\n",
         (unsigned long long)Context->BackingPagePhysicalAddress.QuadPart);
-    SVM_TRACE("[SVM][NPT] Root is NOT connected to VMCB.NestedCr3; NPT is not active\n");
+    SVM_DETAIL("[SVM][NPT] Root is NOT connected to VMCB.NestedCr3; NPT is not active\n");
     return STATUS_SUCCESS;
 
 Failure:
