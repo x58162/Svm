@@ -113,6 +113,12 @@ SvmNptBuildAndVerify(
     PAGED_CODE();
     RtlZeroMemory(Context, sizeof(*Context));
 
+    const ULONG pml4Index = (ULONG)((TestGpa >> 39) & 0x1FF);
+    const ULONG pdptIndex = (ULONG)((TestGpa >> 30) & 0x1FF);
+    const ULONG pdIndex = (ULONG)((TestGpa >> 21) & 0x1FF);
+    const ULONG ptIndex = (ULONG)((TestGpa >> 12) & 0x1FF);
+    const ULONG64 offset = TestGpa & 0xFFFULL;
+
     NTSTATUS status = SvmNptAllocatePage(&Context->Pml4, &Context->Pml4PhysicalAddress);
     if (!NT_SUCCESS(status))
         goto Failure;
@@ -133,12 +139,6 @@ SvmNptBuildAndVerify(
         &Context->BackingPage, &Context->BackingPagePhysicalAddress);
     if (!NT_SUCCESS(status))
         goto Failure;
-
-    const ULONG pml4Index = (ULONG)((TestGpa >> 39) & 0x1FF);
-    const ULONG pdptIndex = (ULONG)((TestGpa >> 30) & 0x1FF);
-    const ULONG pdIndex = (ULONG)((TestGpa >> 21) & 0x1FF);
-    const ULONG ptIndex = (ULONG)((TestGpa >> 12) & 0x1FF);
-    const ULONG64 offset = TestGpa & 0xFFFULL;
 
     // NPT entries use R/W/X in bits 0/1/2. This lab maps one
     // 4-KiB GPA page to a separately allocated backing page.
