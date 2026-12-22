@@ -1,0 +1,201 @@
+#include "SvmGuestMemory.h"
+
+static NTSTATUS
+SvmGuestAllocatePage(
+    _Out_ PVOID* VirtualAddress,
+    _Out_ PHYSICAL_ADDRESS* HostPhysicalAddress
+    )
+{
+    if (VirtualAddress == nullptr || HostPhysicalAddress == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    *VirtualAddress = nullptr;
+    HostPhysicalAddress->QuadPart = 0;
+
+    PHYSICAL_ADDRESS lowest = {};
+    PHYSICAL_ADDRESS highest = {};
+    PHYSICAL_ADDRESS boundary = {};
+    highest.QuadPart = MAXLONGLONG;
+
+    PVOID page = MmAllocateContiguousMemorySpecifyCache(
+        SVM_GUEST_PAGE_SIZE, lowest, highest, boundary, MmCached);
+    if (page == nullptr)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    PHYSICAL_ADDRESS pa = MmGetPhysicalAddress(page);
+    if ((((ULONG_PTR)page) & (SVM_GUEST_PAGE_SIZE - 1)) != 0 ||
+        (((ULONG64)pa.QuadPart) & (SVM_GUEST_PAGE_SIZE - 1)) != 0 ||
+        (((ULONG64)pa.QuadPart & ~SVM_GUEST_ADDRESS_MASK) != 0))
+    {
+        MmFreeContiguousMemory(page);
+        return STATUS_DATATYPE_MISALIGNMENT;
+    }
+
+    RtlZeroMemory(page, SVM_GUEST_PAGE_SIZE);
+    *VirtualAddress = page;
+    *HostPhysicalAddress = pa;
+    return STATUS_SUCCESS;
+}
+
+VOID
+SvmGuestMemoryFree(_Inout_ PSVM_GUEST_MEMORY_CONTEXT Context)
+{
+    if (Context == nullptr)
+        return;
+
+    PAGED_CODE();
+
+    if (Context->StackPage != nullptr)
+        MmFreeContiguousMemory(Context->StackPage);
+    if (Context->CodePage != nullptr)
+        MmFreeContiguousMemory(Context->CodePage);
+    if (Context->Pt != nullptr)
+        MmFreeContiguousMemory(Context->Pt);
+    if (Context->Pd != nullptr)
+        MmFreeContiguousMemory(Context->Pd);
+    if (Context->Pdpt != nullptr)
+        MmFreeContiguousMemory(Context->Pdpt);
+    if (Context->Pml4 != nullptr)
+        MmFreeContiguousMemory(Context->Pml4);
+
+    RtlZeroMemory(Context, sizeof(*Context));
+}
+
+static BOOLEAN
+SvmGuestResolveGva(
+    _In_ const SVM_GUEST_MEMORY_CONTEXT* Context,
+    _In_ ULONG64 Gva,
+    _Out_ PULONG64 Gpa,
+    _Out_ PULONG64 LeafEntry
+    )
+{
+    const ULONG pml4Index = (ULONG)((Gva >> 39) & 0x1FF);
+    const ULONG pdptIndex = (ULONG)((Gva >> 30) & 0x1FF);
+    const ULONG pdIndex = (ULONG)((Gva >> 21) & 0x1FF);
+    const ULONG ptIndex = (ULONG)((Gva >> 12) & 0x1FF);
+    const ULONG64 offset = Gva & 0xFFFULL;
+
+    const ULONG64 pml4e = Context->Pml4->Entry[pml4Index];
+    const ULONG64 pdpte = Context->Pdpt->Entry[pdptIndex];
+    const ULONG64 pde = Context->Pd->Entry[pdIndex];
+    const ULONG64 pte = Context->Pt->Entry[ptIndex];
+
+    if ((pml4e & SVM_GUEST_PTE_PRESENT) == 0 ||
+        (pdpte & SVM_GUEST_PTE_PRESENT) == 0 ||
+        (pde & SVM_GUEST_PTE_PRESENT) == 0 ||
+        (pte & SVM_GUEST_PTE_PRESENT) == 0)
+        return FALSE;
+
+    *Gpa = (pte & SVM_GUEST_ADDRESS_MASK) | offset;
+    *LeafEntry = pte;
+    return TRUE;
+}
+
+NTSTATUS
+SvmGuestMemoryBuildAndVerify(
+    _Out_ PSVM_GUEST_MEMORY_CONTEXT Context,
+    _In_ ULONG64 GuestGpaBase
+    )
+{
+    if (Context == nullptr ||
+        (GuestGpaBase & (SVM_GUEST_PAGE_SIZE - 1)) != 0 ||
+        (GuestGpaBase & ~SVM_GUEST_ADDRESS_MASK) != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    PAGED_CODE();
+    RtlZeroMemory(Context, sizeof(*Context));
+
+    if (GuestGpaBase > (SVM_GUEST_ADDRESS_MASK - (5 * SVM_GUEST_PAGE_SIZE)))
+        return STATUS_INTEGER_OVERFLOW;
+
+    NTSTATUS status = SvmGuestAllocatePage(
+        (PVOID*)&Context->Pml4, &Context->Pml4HostPa);
+    if (!NT_SUCCESS(status)) goto Failure;
+    status = SvmGuestAllocatePage(
+        (PVOID*)&Context->Pdpt, &Context->PdptHostPa);
+    if (!NT_SUCCESS(status)) goto Failure;
+    status = SvmGuestAllocatePage(
+        (PVOID*)&Context->Pd, &Context->PdHostPa);
+    if (!NT_SUCCESS(status)) goto Failure;
+    status = SvmGuestAllocatePage(
+        (PVOID*)&Context->Pt, &Context->PtHostPa);
+    if (!NT_SUCCESS(status)) goto Failure;
+    status = SvmGuestAllocatePage(
+        &Context->CodePage, &Context->CodeHostPa);
+    if (!NT_SUCCESS(status)) goto Failure;
+    status = SvmGuestAllocatePage(
+        &Context->StackPage, &Context->StackHostPa);
+    if (!NT_SUCCESS(status)) goto Failure;
+
+    // Synthetic GPA layout: PML4, PDPT, PD, PT, code, stack.
+    // These are guest-physical addresses, not the host PAs returned by MmGetPhysicalAddress.
+    const ULONG64 pml4Gpa = GuestGpaBase;
+    const ULONG64 pdptGpa = GuestGpaBase + SVM_GUEST_PAGE_SIZE;
+    const ULONG64 pdGpa = GuestGpaBase + (2 * SVM_GUEST_PAGE_SIZE);
+    const ULONG64 ptGpa = GuestGpaBase + (3 * SVM_GUEST_PAGE_SIZE);
+    Context->GuestCodeGpa = GuestGpaBase + (4 * SVM_GUEST_PAGE_SIZE);
+    Context->GuestStackGpa = GuestGpaBase + (5 * SVM_GUEST_PAGE_SIZE);
+
+    UNREFERENCED_PARAMETER(pml4Gpa);
+    Context->Pml4->Entry[0] = pdptGpa | SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE;
+    Context->Pdpt->Entry[0] = pdGpa | SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE;
+    Context->Pd->Entry[2] = ptGpa | SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE;
+
+    // Guest code is read-only/executable; guest stack is read-write/NX.
+    Context->Pt->Entry[0] =
+        Context->GuestCodeGpa | SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_USER;
+    Context->Pt->Entry[1] =
+        Context->GuestStackGpa | SVM_GUEST_PTE_PRESENT |
+        SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX;
+
+    // Harmless placeholder bytes; this page is not executed in this stage.
+    ((PUCHAR)Context->CodePage)[0] = 0x90; // NOP
+    ((PUCHAR)Context->CodePage)[1] = 0xC3; // RET
+    RtlZeroMemory(Context->StackPage, SVM_GUEST_PAGE_SIZE);
+
+    Context->GuestCr3 = pml4Gpa;
+    Context->GuestCodeGva = SVM_GUEST_CODE_GVA;
+    Context->GuestStackGva = SVM_GUEST_STACK_GVA + SVM_GUEST_PAGE_SIZE - sizeof(ULONG64);
+
+    ULONG64 codeResolvedGpa = 0;
+    ULONG64 stackResolvedGpa = 0;
+    ULONG64 codeLeaf = 0;
+    ULONG64 stackLeaf = 0;
+
+    if (!SvmGuestResolveGva(Context, Context->GuestCodeGva,
+            &codeResolvedGpa, &codeLeaf) ||
+        !SvmGuestResolveGva(Context, Context->GuestStackGva,
+            &stackResolvedGpa, &stackLeaf) ||
+        (codeResolvedGpa & SVM_GUEST_ADDRESS_MASK) != Context->GuestCodeGpa ||
+        (stackResolvedGpa & SVM_GUEST_ADDRESS_MASK) != Context->GuestStackGpa ||
+        (codeLeaf & (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX)) != 0 ||
+        (stackLeaf & (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX)) !=
+            (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX))
+    {
+        status = STATUS_DATA_ERROR;
+        goto Failure;
+    }
+
+    Context->Verified = TRUE;
+    DbgPrint("[SVM][GUESTMEM] Four-level Guest page-table model PASS\n");
+    DbgPrint("[SVM][GUESTMEM] GuestCR3(GPA)=0x%llX Code GVA=0x%llX -> GPA=0x%llX\n",
+        (unsigned long long)Context->GuestCr3,
+        (unsigned long long)Context->GuestCodeGva,
+        (unsigned long long)codeResolvedGpa);
+    DbgPrint("[SVM][GUESTMEM] Stack GVA=0x%llX -> GPA=0x%llX (RW+NX)\n",
+        (unsigned long long)Context->GuestStackGva,
+        (unsigned long long)stackResolvedGpa);
+    DbgPrint("[SVM][GUESTMEM] Host backing PAs: PML4=0x%llX PDPT=0x%llX PD=0x%llX PT=0x%llX Code=0x%llX Stack=0x%llX\n",
+        (unsigned long long)Context->Pml4HostPa.QuadPart,
+        (unsigned long long)Context->PdptHostPa.QuadPart,
+        (unsigned long long)Context->PdHostPa.QuadPart,
+        (unsigned long long)Context->PtHostPa.QuadPart,
+        (unsigned long long)Context->CodeHostPa.QuadPart,
+        (unsigned long long)Context->StackHostPa.QuadPart);
+    DbgPrint("[SVM][GUESTMEM] GPA values are synthetic; these six pages are NOT yet covered by the active NPT map. VMRUN remains disabled.\n");
+    return STATUS_SUCCESS;
+
+Failure:
+    SvmGuestMemoryFree(Context);
+    return status;
+}
