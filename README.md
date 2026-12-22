@@ -139,3 +139,18 @@ descriptor state. No host state is repurposed as guest state, and VMRUN remains
 disabled. The next stage must create a dedicated guest address space, map its
 code and stack through NPT, build valid segment/table state, and only then
 prepare a VMCB guest frame.
+
+
+## Guest memory and Guest CR3 preparation
+
+The driver now allocates per-processor backing pages for a dedicated guest page-table
+model, plus separate code and stack pages. It builds PML4/PDPT/PD/PT entries with
+a read-only executable code mapping and a writable, non-executable stack mapping.
+A software walk validates the two GVA-to-synthetic-GPA translations and records
+the host physical addresses of the backing pages.
+
+**Important boundary:** Guest CR3 in this stage is a synthetic GPA assigned to
+the guest PML4 page. The allocated host pages are not yet mapped by the current
+NPT, so this CR3 is diagnostic/model data only and is not copied to VMCB.StateSave.
+The code bytes are placeholders and are not executed. No VMRUN, EFER.SVME enable,
+VM_HSAVE_PA write, or hardware nested paging activation is performed.
