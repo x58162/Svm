@@ -12,6 +12,8 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Shared", "Shared", "{5DED74
 		Shared\SvmShared.h = Shared\SvmShared.h
 	EndProjectSection
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "NptLab", "NptLab\NptLab.vcxproj", "{03A1677E-B719-435D-9DAD-AE062524E4BC}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|ARM = Debug|ARM
@@ -60,6 +62,18 @@ Global
 		{1B82DC3B-0E95-4105-9577-0C691939D147}.Release|x64.Build.0 = Release|x64
 		{1B82DC3B-0E95-4105-9577-0C691939D147}.Release|x86.ActiveCfg = Release|Win32
 		{1B82DC3B-0E95-4105-9577-0C691939D147}.Release|x86.Build.0 = Release|Win32
+		{03A1677E-B719-435D-9DAD-AE062524E4BC}.Debug|ARM.ActiveCfg = Debug|Win32
+		{03A1677E-B719-435D-9DAD-AE062524E4BC}.Debug|ARM64.ActiveCfg = Debug|Win32
+		{03A1677E-B719-435D-9DAD-AE062524E4BC}.Debug|x64.ActiveCfg = Debug|x64
+		{03A1677E-B719-435D-9DAD-AE062524E4BC}.Debug|x64.Build.0 = Debug|x64
+		{03A1677E-B719-435D-9DAD-AE062524E4BC}.Debug|x86.ActiveCfg = Debug|Win32
+		{03A1677E-B719-435D-9DAD-AE062524E4BC}.Debug|x86.Build.0 = Debug|Win32
+		{03A1677E-B719-435D-9DAD-AE062524E4BC}.Release|ARM.ActiveCfg = Release|Win32
+		{03A1677E-B719-435D-9DAD-AE062524E4BC}.Release|ARM64.ActiveCfg = Release|Win32
+		{03A1677E-B719-435D-9DAD-AE062524E4BC}.Release|x64.ActiveCfg = Release|x64
+		{03A1677E-B719-435D-9DAD-AE062524E4BC}.Release|x64.Build.0 = Release|x64
+		{03A1677E-B719-435D-9DAD-AE062524E4BC}.Release|x86.ActiveCfg = Release|Win32
+		{03A1677E-B719-435D-9DAD-AE062524E4BC}.Release|x86.Build.0 = Release|Win32
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

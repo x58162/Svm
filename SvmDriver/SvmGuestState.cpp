@@ -1,6 +1,13 @@
 #include "SvmGuestState.h"
-#include <intrin.h>
 
+#include <intrin.h>
+extern "C"
+NTSYSAPI
+VOID
+NTAPI
+RtlCaptureContext(
+    _Out_ PCONTEXT ContextRecord
+);
 #pragma intrinsic(__readcr0)
 #pragma intrinsic(__readcr2)
 #pragma intrinsic(__readcr3)

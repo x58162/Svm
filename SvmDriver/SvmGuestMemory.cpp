@@ -112,6 +112,10 @@ SvmGuestMemoryBuildAndVerify(
     const ULONG64 pdptGpa = GuestGpaBase + SVM_GUEST_PAGE_SIZE;
     const ULONG64 pdGpa = GuestGpaBase + (2 * SVM_GUEST_PAGE_SIZE);
     const ULONG64 ptGpa = GuestGpaBase + (3 * SVM_GUEST_PAGE_SIZE);
+    ULONG64 codeResolvedGpa = 0;
+    ULONG64 stackResolvedGpa = 0;
+    ULONG64 codeLeaf = 0;
+    ULONG64 stackLeaf = 0;
 
     NTSTATUS status = SvmGuestAllocatePage(
         (PVOID*)&Context->Pml4, &Context->Pml4HostPa);
@@ -157,11 +161,6 @@ SvmGuestMemoryBuildAndVerify(
     Context->GuestCr3 = pml4Gpa;
     Context->GuestCodeGva = SVM_GUEST_CODE_GVA;
     Context->GuestStackGva = SVM_GUEST_STACK_GVA + SVM_GUEST_PAGE_SIZE - sizeof(ULONG64);
-
-    ULONG64 codeResolvedGpa = 0;
-    ULONG64 stackResolvedGpa = 0;
-    ULONG64 codeLeaf = 0;
-    ULONG64 stackLeaf = 0;
 
     if (!SvmGuestResolveGva(Context, Context->GuestCodeGva,
             &codeResolvedGpa, &codeLeaf) ||
