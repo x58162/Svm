@@ -37,6 +37,7 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     BOOLEAN OriginalEferSaved;
     BOOLEAN OriginalVmHsavePaSaved;
     BOOLEAN SvmAllowed;
+    BOOLEAN NptConnected;
     SVM_NPT_CONTEXT Npt;
     SVM_GUEST_MEMORY_CONTEXT GuestMemory;
 } SVM_PROCESSOR_CONTEXT, *PSVM_PROCESSOR_CONTEXT;
@@ -83,6 +84,7 @@ static VOID FreeProcessorContexts()
         context->OriginalEferSaved = FALSE;
         context->OriginalVmHsavePaSaved = FALSE;
         context->SvmAllowed = FALSE;
+        context->NptConnected = FALSE;
         RtlZeroMemory(&context->ProcessorNumber, sizeof(context->ProcessorNumber));
     }
     g_ProcessorContextCount = 0;
@@ -239,7 +241,9 @@ static NTSTATUS ValidatePreparedGuestState(
     )
 {
     if (Context == nullptr || Context->Vmcb == nullptr ||
-        !Context->GuestMemory.Verified || !Context->Npt.Verified)
+        !Context->GuestMemory.Verified || !Context->Npt.Verified ||
+        !Context->NptConnected ||
+        !NT_SUCCESS(SvmVmcbValidateNptConnection(Context->Vmcb, &Context->Npt)))
         return STATUS_INVALID_PARAMETER;
 
     const SVM_VMCB_STATE_SAVE_AREA* state = &Context->Vmcb->StateSave;
@@ -289,6 +293,113 @@ static NTSTATUS ValidatePreparedGuestState(
     }
 
     SVM_DETAIL("[SVM][GUEST] Final VMCB template consistency PASS: CR3/RIP/RSP/CS/SS/GDTR/TR/IDTR; software-only, not VMRUN validation\n");
+    return STATUS_SUCCESS;
+}
+
+typedef struct _SVM_RESOURCE_RANGE
+{
+    ULONG64 Base;
+    SIZE_T Size;
+} SVM_RESOURCE_RANGE, *PSVM_RESOURCE_RANGE;
+
+static NTSTATUS SvmCollectContextResources(
+    _In_ const SVM_PROCESSOR_CONTEXT* Context,
+    _Out_writes_(15) SVM_RESOURCE_RANGE* Ranges
+    )
+{
+    if (Context == nullptr || Ranges == nullptr ||
+        Context->Vmcb == nullptr || Context->Hsave == nullptr ||
+        Context->Iopm == nullptr || Context->Msrpm == nullptr ||
+        Context->Npt.Pml4 == nullptr || Context->Npt.Pdpt == nullptr ||
+        Context->Npt.Pd == nullptr || Context->Npt.Pt == nullptr ||
+        Context->GuestMemory.Pml4 == nullptr || Context->GuestMemory.Pdpt == nullptr ||
+        Context->GuestMemory.Pd == nullptr || Context->GuestMemory.Pt == nullptr ||
+        Context->GuestMemory.CodePage == nullptr || Context->GuestMemory.StackPage == nullptr ||
+        Context->GuestMemory.IdtPage == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    PVOID addresses[15] = {
+        Context->Vmcb, Context->Hsave, Context->Iopm, Context->Msrpm,
+        Context->Npt.Pml4, Context->Npt.Pdpt, Context->Npt.Pd, Context->Npt.Pt,
+        Context->GuestMemory.Pml4, Context->GuestMemory.Pdpt,
+        Context->GuestMemory.Pd, Context->GuestMemory.Pt,
+        Context->GuestMemory.CodePage, Context->GuestMemory.StackPage,
+        Context->GuestMemory.IdtPage
+    };
+    ULONG64 expectedPa[15] = {
+        (ULONG64)Context->VmcbPhysicalAddress.QuadPart,
+        (ULONG64)Context->HsavePhysicalAddress.QuadPart,
+        (ULONG64)Context->IopmPhysicalAddress.QuadPart,
+        (ULONG64)Context->MsrpmPhysicalAddress.QuadPart,
+        (ULONG64)Context->Npt.Pml4PhysicalAddress.QuadPart,
+        (ULONG64)Context->Npt.PdptPhysicalAddress.QuadPart,
+        (ULONG64)Context->Npt.PdPhysicalAddress.QuadPart,
+        (ULONG64)Context->Npt.PtPhysicalAddress.QuadPart,
+        (ULONG64)Context->GuestMemory.Pml4HostPa.QuadPart,
+        (ULONG64)Context->GuestMemory.PdptHostPa.QuadPart,
+        (ULONG64)Context->GuestMemory.PdHostPa.QuadPart,
+        (ULONG64)Context->GuestMemory.PtHostPa.QuadPart,
+        (ULONG64)Context->GuestMemory.CodeHostPa.QuadPart,
+        (ULONG64)Context->GuestMemory.StackHostPa.QuadPart,
+        (ULONG64)Context->GuestMemory.IdtHostPa.QuadPart
+    };
+    SIZE_T sizes[15] = {
+        0x1000, 0x1000, SVM_IOPM_SIZE, SVM_MSRPM_SIZE,
+        0x1000, 0x1000, 0x1000, 0x1000,
+        0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000
+    };
+
+    for (ULONG i = 0; i < RTL_NUMBER_OF(addresses); ++i)
+    {
+        const ULONG64 actualPa = (ULONG64)MmGetPhysicalAddress(addresses[i]).QuadPart;
+        if (actualPa != expectedPa[i] ||
+            (actualPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+            actualPa > MAXULONG64 - sizes[i])
+            return STATUS_DATA_ERROR;
+        Ranges[i].Base = actualPa;
+        Ranges[i].Size = sizes[i];
+    }
+
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS SvmVerifyAllProcessorResourceRanges(ULONG ProcessorCount)
+{
+    SVM_RESOURCE_RANGE current[15] = {};
+    SVM_RESOURCE_RANGE previous[15] = {};
+
+    if (ProcessorCount == 0 || ProcessorCount > SVM_MAX_PROCESSORS ||
+        g_ProcessorContextCount != ProcessorCount)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    for (ULONG i = 0; i < ProcessorCount; ++i)
+    {
+        NTSTATUS status = SvmCollectContextResources(&g_ProcessorContexts[i], current);
+        if (!NT_SUCCESS(status))
+            return status;
+
+        for (ULONG j = 0; j <= i; ++j)
+        {
+            status = SvmCollectContextResources(&g_ProcessorContexts[j], previous);
+            if (!NT_SUCCESS(status))
+                return status;
+
+            const ULONG limit = (j == i) ? 15 : 15;
+            for (ULONG a = 0; a < 15; ++a)
+            {
+                for (ULONG b = (j == i ? a + 1 : 0); b < limit; ++b)
+                {
+                    const ULONG64 aEnd = current[a].Base + current[a].Size;
+                    const ULONG64 bEnd = previous[b].Base + previous[b].Size;
+                    if (current[a].Base < bEnd && previous[b].Base < aEnd)
+                        return STATUS_CONFLICTING_ADDRESSES;
+                }
+            }
+        }
+    }
+
+    SVM_TRACE("[SVM] Resource integrity: %lu/%lu CPU contexts; 15 ranges per CPU aligned, physically consistent and non-overlapping\\n",
+        ProcessorCount, ProcessorCount);
     return STATUS_SUCCESS;
 }
 
@@ -556,6 +667,19 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
         SVM_DETAIL("[SVM][NPT] Seven Guest GPA-to-HPA mappings and four-level walks PASS for CPU index %lu\n", i);
+        status = SvmVmcbConnectNpt(context->Vmcb, &context->Npt);
+        if (NT_SUCCESS(status))
+            status = SvmVmcbValidateNptConnection(context->Vmcb, &context->Npt);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM][NPT] VMCB NestedCr3 connection failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+        context->NptConnected = TRUE;
+        SVM_DETAIL("[SVM][NPT] CPU index %lu NestedCr3=0x%llX NPT-enable=ON (software linkage only)\\n",
+            i, (unsigned long long)context->Vmcb->Control.NestedCr3);
 
         // GuestMemory.GuestCr3 is a synthetic GPA backed by the seven mapped pages
         // above. It remains model/preparation data and is deliberately
@@ -623,8 +747,16 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         SVM_DETAIL("[SVM]   HSAVE VA=%p PA=%llX Aligned=YES\n",
             context->Hsave, (unsigned long long)context->HsavePhysicalAddress.QuadPart);
     }
+    NTSTATUS integrityStatus = SvmVerifyAllProcessorResourceRanges(processorCount);
+    if (!NT_SUCCESS(integrityStatus))
+    {
+        DbgPrint("[SVM] Per-CPU resource integrity verification FAILED: 0x%08X\\n", integrityStatus);
+        FreeProcessorContexts();
+        return integrityStatus;
+    }
+
     SVM_TRACE(
-        "[SVM] Processor contexts prepared: %lu/%lu; EFER/VM_HSAVE_PA saved; SVM permission checks PASS\n",
+        "[SVM] Processor contexts prepared: %lu/%lu; resource ranges unique; NPT roots linked; VMRUN NOT EXECUTED\\n",
         g_ProcessorContextCount,
         processorCount
     );
