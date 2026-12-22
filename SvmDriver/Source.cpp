@@ -190,6 +190,38 @@ static NTSTATUS CaptureProcessorSvmState(
     return STATUS_SUCCESS;
 }
 
+
+static NTSTATUS
+SvmNptVerifyGuestMapping(
+    _In_ const SVM_NPT_CONTEXT* Npt,
+    _In_ ULONG64 GuestPhysicalAddress,
+    _In_ PHYSICAL_ADDRESS ExpectedHostPhysicalAddress,
+    _In_ ULONG64 ExpectedFlags
+    )
+{
+    ULONG64 resolvedHpa = 0;
+    ULONG64 effectiveFlags = 0;
+    NTSTATUS status = SvmNptResolveGpa(
+        Npt, GuestPhysicalAddress, &resolvedHpa, &effectiveFlags);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    const ULONG64 expectedHpa = (ULONG64)ExpectedHostPhysicalAddress.QuadPart;
+    const ULONG64 permissionMask =
+        SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER | SVM_NPT_NO_EXECUTE;
+
+    if ((resolvedHpa & SVM_NPT_ADDRESS_MASK) !=
+            (expectedHpa & SVM_NPT_ADDRESS_MASK) ||
+        (effectiveFlags & permissionMask) != (ExpectedFlags & permissionMask))
+        return STATUS_DATA_ERROR;
+
+    DbgPrint("[SVM][NPT] WALK GPA=0x%llX -> HPA=0x%llX effective-flags=0x%llX PASS\\n",
+        (unsigned long long)GuestPhysicalAddress,
+        (unsigned long long)resolvedHpa,
+        (unsigned long long)effectiveFlags);
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
 {
     if (processorCount == 0 || processorCount > SVM_MAX_PROCESSORS)
@@ -413,7 +445,37 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             FreeProcessorContexts();
             return status;
         }
-        DbgPrint("[SVM][NPT] Guest page-table, code and stack GPA-to-HPA mappings PASS for CPU index %lu\\n", i);
+        status = SvmNptVerifyGuestMapping(&context->Npt,
+            context->GuestMemory.GuestCr3, context->GuestMemory.Pml4HostPa, guestPageFlags);
+        if (NT_SUCCESS(status))
+            status = SvmNptVerifyGuestMapping(&context->Npt,
+                context->GuestMemory.GuestCr3 + SVM_GUEST_PAGE_SIZE,
+                context->GuestMemory.PdptHostPa, guestPageFlags);
+        if (NT_SUCCESS(status))
+            status = SvmNptVerifyGuestMapping(&context->Npt,
+                context->GuestMemory.GuestCr3 + (2 * SVM_GUEST_PAGE_SIZE),
+                context->GuestMemory.PdHostPa, guestPageFlags);
+        if (NT_SUCCESS(status))
+            status = SvmNptVerifyGuestMapping(&context->Npt,
+                context->GuestMemory.GuestCr3 + (3 * SVM_GUEST_PAGE_SIZE),
+                context->GuestMemory.PtHostPa, guestPageFlags);
+        if (NT_SUCCESS(status))
+            status = SvmNptVerifyGuestMapping(&context->Npt,
+                context->GuestMemory.GuestCodeGpa,
+                context->GuestMemory.CodeHostPa, SVM_NPT_PRESENT | SVM_NPT_USER);
+        if (NT_SUCCESS(status))
+            status = SvmNptVerifyGuestMapping(&context->Npt,
+                context->GuestMemory.GuestStackGpa & SVM_GUEST_ADDRESS_MASK,
+                context->GuestMemory.StackHostPa,
+                SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] Guest NPT walk verification failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+        DbgPrint("[SVM][NPT] Six Guest GPA-to-HPA mappings and four-level walks PASS for CPU index %lu\\n", i);
 
         // GuestMemory.GuestCr3 is a synthetic GPA backed by the six pages
         // mapped above. It remains model/preparation data and is deliberately
