@@ -775,17 +775,21 @@ static VOID DiagnoseAllProcessors()
                 cpu->MaxAsid != base->MaxAsid ||
                 cpu->NptSupported != base->NptSupported ||
                 cpu->NripsSupported != base->NripsSupported ||
-                !cpu->MsrReadSuccess)
+                cpu->MsrReadSuccess != base->MsrReadSuccess ||
+                (cpu->MsrReadSuccess &&
+                    (cpu->Efer != base->Efer || cpu->VmCr != base->VmCr)))
             {
                 ++differentCpuCount;
-                SVM_TRACE("[SVM][DIFF] CPU index=%lu G%u:N%u callback=%s SVM=%s Rev=%lu ASID=%lu NPT=%s NRIPS=%s MSR=%s\n",
+                SVM_TRACE("[SVM][DIFF] CPU index=%lu G%u:N%u callback=%s SVM=%s Rev=%lu ASID=%lu NPT=%s NRIPS=%s MSR=%s EFER=0x%llX VM_CR=0x%llX\n",
                     i, cpu->Group, cpu->Number,
                     g_DiagnosticProcessorSeen[i] ? "YES" : "NO",
                     cpu->SvmSupported ? "YES" : "NO",
                     cpu->SvmRevision, cpu->MaxAsid,
                     cpu->NptSupported ? "YES" : "NO",
                     cpu->NripsSupported ? "YES" : "NO",
-                    cpu->MsrReadSuccess ? "OK" : "FAILED");
+                    cpu->MsrReadSuccess ? "OK" : "FAILED",
+                    (unsigned long long)cpu->Efer,
+                    (unsigned long long)cpu->VmCr");
             }
         }
         if (differentCpuCount == 0)
