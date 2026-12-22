@@ -126,7 +126,7 @@ static NTSTATUS VerifyCurrentProcessorAffinity(
         return STATUS_UNSUCCESSFUL;
     }
 
-    SVM_TRACE(
+    SVM_DETAIL(
         "[SVM] CPU affinity verified: target G%u:N%u current G%u:N%u\n",
         TargetProcessor->Group,
         TargetProcessor->Number,
@@ -218,7 +218,7 @@ SvmNptVerifyGuestMapping(
         (effectiveFlags & permissionMask) != (ExpectedFlags & permissionMask))
         return STATUS_DATA_ERROR;
 
-    SVM_TRACE("[SVM][NPT] WALK GPA=0x%llX -> HPA=0x%llX effective-flags=0x%llX PASS\n",
+    SVM_DETAIL("[SVM][NPT] WALK GPA=0x%llX -> HPA=0x%llX effective-flags=0x%llX PASS\n",
         (unsigned long long)GuestPhysicalAddress,
         (unsigned long long)resolvedHpa,
         (unsigned long long)effectiveFlags);
@@ -288,7 +288,7 @@ static NTSTATUS ValidatePreparedGuestState(
         return STATUS_DATA_ERROR;
     }
 
-    SVM_TRACE("[SVM][GUEST] Final VMCB template consistency PASS: CR3/RIP/RSP/CS/SS/GDTR/TR/IDTR; software-only, not VMRUN validation\n");
+    SVM_DETAIL("[SVM][GUEST] Final VMCB template consistency PASS: CR3/RIP/RSP/CS/SS/GDTR/TR/IDTR; software-only, not VMRUN validation\n");
     return STATUS_SUCCESS;
 }
 
@@ -623,6 +623,11 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         SVM_DETAIL("[SVM]   HSAVE VA=%p PA=%llX Aligned=YES\n",
             context->Hsave, (unsigned long long)context->HsavePhysicalAddress.QuadPart);
     }
+    SVM_TRACE(
+        "[SVM] Processor contexts prepared: %lu/%lu; EFER/VM_HSAVE_PA saved; SVM permission checks PASS\n",
+        g_ProcessorContextCount,
+        processorCount
+    );
     return STATUS_SUCCESS;
 }
 
@@ -951,8 +956,7 @@ static NTSTATUS DispatchDeviceControl(
                 result->Flags |= SVM_FLAG_VMCB_VERIFIED;
             if (allAffinityVerified)
                 result->Flags |= SVM_FLAG_CPU_AFFINITY_VERIFIED;
-            if (allSvmStateSaved && allSvmAllowed)
-                SVM_TRACE("[SVM] All CPU original EFER states saved; SVM permission checks passed\n");
+            // GET_STATUS may be polled repeatedly; do not log completion here.
             if (allAligned)
             {
                 result->Flags |= SVM_FLAG_VMCB_ALIGNED;
