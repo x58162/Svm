@@ -155,10 +155,12 @@
     <ClCompile Include="Source.cpp" />
     <ClCompile Include="SvmVmcb.cpp" />
     <ClCompile Include="SvmNpt.cpp" />
+    <ClCompile Include="SvmGuestState.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="SvmVmcb.h" />
     <ClInclude Include="SvmNpt.h" />
+    <ClInclude Include="SvmGuestState.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
