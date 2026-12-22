@@ -149,6 +149,11 @@ a read-only executable code mapping and a writable, non-executable stack mapping
 A software walk validates the two GVA-to-synthetic-GPA translations and records
 the host physical addresses of the backing pages.
 
+The driver now performs a software four-level NPT walk for each of the six
+installed Guest GPA mappings. Each resolved HPA page and effective permission
+set is compared with the expected host backing page. This is table validation
+only; nested paging is not activated in hardware.
+
 The driver now builds the NPT branch around each processor's Guest GPA region
 and installs six leaf mappings: Guest PML4, PDPT, PD, PT, code, and stack GPA
 pages to their corresponding host physical backing pages. `SvmNptMapPage`
