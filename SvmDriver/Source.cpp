@@ -981,7 +981,7 @@ static VOID DriverUnload(PDRIVER_OBJECT DriverObject)
     UNREFERENCED_PARAMETER(DriverObject);
     PAGED_CODE();
 
-    SVM_TRACE("[SvmDriver] Unloading\n");
+    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "[SvmDriver] Unloading\n");
 
     KeWaitForSingleObject(
         &g_VmcbMutex,
@@ -1005,7 +1005,7 @@ static VOID DriverUnload(PDRIVER_OBJECT DriverObject)
         g_DeviceObject = nullptr;
     }
 
-    SVM_TRACE("[SvmDriver] Unloaded\n");
+    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "[SvmDriver] Unloaded\n");
 }
 
 // ============================================================
@@ -1065,6 +1065,6 @@ NTSTATUS DriverEntry(
 
     g_DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
 
-    SVM_TRACE("[SvmDriver] Loaded\n");
+    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "[SvmDriver] Loaded; verbose diagnostics OFF\n");
     return STATUS_SUCCESS;
 }
