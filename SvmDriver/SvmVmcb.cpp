@@ -152,9 +152,9 @@ SvmVmcbPrepareGuestStateTemplate(
 
     PAGED_CODE();
 
-    // This is a deliberately non-runnable long-mode candidate. In particular,
-    // GDTR/IDTR/TR backing structures and a guest IDT/TSS are not installed.
-    // Do not set NestedControl, NestedCr3, EFER.SVME, or execute VMRUN here.
+    // Initialize the first-pass long-mode candidate. Later preparation stages
+    // populate GDTR/TR and IDTR after building the Guest GDT/TSS/IDT. This
+    // function itself never connects NestedCr3 or enables/executes SVM.
     SVM_VMCB_STATE_SAVE_AREA* state = &Vmcb->StateSave;
     RtlZeroMemory(state, sizeof(*state));
 
@@ -222,7 +222,7 @@ SvmVmcbPrepareGuestStateTemplate(
         state->Cs.Selector, state->Ss.Selector,
         (unsigned long long)state->Cr0, (unsigned long long)state->Cr4,
         (unsigned long long)state->Efer, (unsigned long long)state->Rflags);
-    DbgPrint("[SVM][GUEST] TEMPLATE ONLY: GDTR/IDTR/TR and guest GDT/IDT/TSS are not prepared; VMRUN prohibited\\n");
+    DbgPrint("[SVM][GUEST] Initial state template populated; descriptor-table caches are filled by later stages; VMRUN prohibited\\n");
     return STATUS_SUCCESS;
 }
 
