@@ -165,9 +165,19 @@ SvmGuestMemoryBuildAndVerify(
         Context->GuestIdtGpa | SVM_GUEST_PTE_PRESENT |
         SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX;
 
-    // Initial bytes; SvmGuestIdtBuildAndVerify later writes the CPL0 vector stubs.
-    ((PUCHAR)Context->CodePage)[0] = 0x90; // NOP
-    ((PUCHAR)Context->CodePage)[1] = 0xC3; // RET
+    // A deterministic, non-privileged smoke-test payload. VMMCALL is configured
+    // to cause a VMEXIT; HLT is a secondary intercepted exit if control reaches it.
+    // The payload is only staged and verified here. This code is NOT executed.
+    static const UCHAR guestTestPayload[SVM_GUEST_TEST_PAYLOAD_SIZE] = {
+        0xB8, 0x53, 0x56, 0x4D, 0x31, // mov eax, 0x314D5653 ("SVM1")
+        0x0F, 0x01, 0xD9,             // vmmcall
+        0xF4,                         // hlt (secondary intercepted exit)
+        0xEB, 0xFE                    // jmp $ (failsafe if HLT is not intercepted)
+    };
+    RtlCopyMemory(Context->CodePage, guestTestPayload, sizeof(guestTestPayload));
+    Context->GuestPayloadVerified =
+        RtlCompareMemory(Context->CodePage, guestTestPayload,
+            sizeof(guestTestPayload)) == sizeof(guestTestPayload);
     RtlZeroMemory(Context->StackPage, SVM_GUEST_PAGE_SIZE);
     RtlZeroMemory(Context->IdtPage, SVM_GUEST_PAGE_SIZE);
 
@@ -176,7 +186,8 @@ SvmGuestMemoryBuildAndVerify(
     Context->GuestStackGva = SVM_GUEST_STACK_GVA + SVM_GUEST_PAGE_SIZE - sizeof(ULONG64);
     Context->GuestIdtGva = SVM_GUEST_IDT_GVA;
 
-    if (!SvmGuestResolveGva(Context, Context->GuestCodeGva,
+    if (!Context->GuestPayloadVerified ||
+        !SvmGuestResolveGva(Context, Context->GuestCodeGva,
             &codeResolvedGpa, &codeLeaf) ||
         !SvmGuestResolveGva(Context, Context->GuestStackGva,
             &stackResolvedGpa, &stackLeaf) ||
@@ -196,6 +207,8 @@ SvmGuestMemoryBuildAndVerify(
 
     Context->Verified = TRUE;
     SVM_DETAIL("[SVM][GUESTMEM] Four-level Guest page-table model PASS\n");
+    SVM_DETAIL("[SVM][GUESTMEM] Guest smoke payload staged: MOV EAX,0x%08X; VMMCALL; HLT; JMP $ (%u bytes) PASS; not executed\n",
+        SVM_GUEST_TEST_SIGNATURE, (ULONG)SVM_GUEST_TEST_PAYLOAD_SIZE);
     SVM_DETAIL("[SVM][GUESTMEM] GuestCR3(GPA)=0x%llX Code GVA=0x%llX -> GPA=0x%llX\n",
         (unsigned long long)Context->GuestCr3,
         (unsigned long long)Context->GuestCodeGva,
