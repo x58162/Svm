@@ -143,7 +143,7 @@ SvmGuestMemoryBuildAndVerify(
         &Context->IdtPage, &Context->IdtHostPa);
     if (!NT_SUCCESS(status)) goto Failure;
 
-    // Synthetic GPA layout: PML4, PDPT, PD, PT, code, stack.
+    // Synthetic GPA layout: PML4, PDPT, PD, PT, code, stack, IDT.
     // These are guest-physical addresses, not the host PAs returned by MmGetPhysicalAddress.
     Context->GuestCodeGpa = GuestGpaBase + (4 * SVM_GUEST_PAGE_SIZE);
     Context->GuestStackGpa = GuestGpaBase + (5 * SVM_GUEST_PAGE_SIZE);
