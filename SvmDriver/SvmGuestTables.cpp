@@ -83,21 +83,43 @@ SvmGuestTablesBuildAndVerify(
     Vmcb->StateSave.Tr.Limit = sizeof(SVM_GUEST_TSS64) - 1;
     Vmcb->StateSave.Tr.Base = SVM_GUEST_TSS_GVA;
 
-    const BOOLEAN valid =
-        gdt[0] == 0 &&
-        (gdt[1] & (1ULL << 53)) != 0 && // L bit in code descriptor
-        ((gdt[1] >> 40) & 0xFF) == 0x9B &&
-        ((gdt[2] >> 40) & 0xFF) == 0x93 &&
-        ((gdt[3] >> 40) & 0xFF) == 0x8B &&
-        gdt[4] == 0 &&
-        tss->Rsp0 == SVM_GUEST_STACK_GVA + SVM_GUEST_PAGE_SIZE &&
-        tss->IoMapBase == sizeof(SVM_GUEST_TSS64) &&
-        Vmcb->StateSave.Gdtr.Base == SVM_GUEST_GDT_GVA &&
-        Vmcb->StateSave.Gdtr.Limit == 39 &&
-        Vmcb->StateSave.Tr.Selector == 0x18 &&
-        Vmcb->StateSave.Tr.Attributes == 0x008B &&
-        Vmcb->StateSave.Tr.Base == SVM_GUEST_TSS_GVA &&
-        Vmcb->StateSave.Tr.Limit == 0x67;
+    ULONG validMask = 0;
+    if (gdt[0] == 0) validMask |= (1u << 0);
+    if ((gdt[1] & (1ULL << 53)) != 0) validMask |= (1u << 1);
+    if (((gdt[1] >> 40) & 0xFF) == 0x9B) validMask |= (1u << 2);
+    if (((gdt[2] >> 40) & 0xFF) == 0x93) validMask |= (1u << 3);
+    if (((gdt[3] >> 40) & 0xFF) == 0x8B) validMask |= (1u << 4);
+    if (gdt[4] == 0) validMask |= (1u << 5);
+    if (tss->Rsp0 == SVM_GUEST_STACK_GVA + SVM_GUEST_PAGE_SIZE) validMask |= (1u << 6);
+    if (tss->IoMapBase == sizeof(SVM_GUEST_TSS64)) validMask |= (1u << 7);
+    if (Vmcb->StateSave.Gdtr.Base == SVM_GUEST_GDT_GVA) validMask |= (1u << 8);
+    if (Vmcb->StateSave.Gdtr.Limit == 39) validMask |= (1u << 9);
+    if (Vmcb->StateSave.Tr.Selector == 0x18) validMask |= (1u << 10);
+    if (Vmcb->StateSave.Tr.Attributes == 0x008B) validMask |= (1u << 11);
+    if (Vmcb->StateSave.Tr.Base == SVM_GUEST_TSS_GVA) validMask |= (1u << 12);
+    if (Vmcb->StateSave.Tr.Limit == 0x67) validMask |= (1u << 13);
+
+    const ULONG expectedMask = 0x3FFF;
+    const BOOLEAN valid = (validMask == expectedMask);
+    if (!valid)
+    {
+        DbgPrint("[SVM][GDT/TSS] Validation mask=0x%04X expected=0x%04X GDT0=0x%llX GDT1=0x%llX GDT2=0x%llX GDT3=0x%llX GDT4=0x%llX\\n",
+            validMask, expectedMask,
+            (unsigned long long)gdt[0], (unsigned long long)gdt[1],
+            (unsigned long long)gdt[2], (unsigned long long)gdt[3],
+            (unsigned long long)gdt[4]);
+        DbgPrint("[SVM][GDT/TSS] GDTR base=0x%llX limit=0x%X TR sel=0x%X attr=0x%X base=0x%llX limit=0x%X RSP0=0x%llX IOMAP=0x%X expected GDT=0x%llX TSS=0x%llX\\n",
+            (unsigned long long)Vmcb->StateSave.Gdtr.Base,
+            Vmcb->StateSave.Gdtr.Limit,
+            Vmcb->StateSave.Tr.Selector,
+            Vmcb->StateSave.Tr.Attributes,
+            (unsigned long long)Vmcb->StateSave.Tr.Base,
+            Vmcb->StateSave.Tr.Limit,
+            (unsigned long long)tss->Rsp0,
+            tss->IoMapBase,
+            (unsigned long long)SVM_GUEST_GDT_GVA,
+            (unsigned long long)SVM_GUEST_TSS_GVA);
+    }
 
     if (!valid)
     {
