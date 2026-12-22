@@ -308,6 +308,9 @@ static NTSTATUS SvmCollectContextResources(
     )
 {
     if (Context == nullptr || Ranges == nullptr ||
+        !Context->AffinityVerified || !Context->VmcbVerified ||
+        !Context->Npt.Verified || !Context->NptConnected ||
+        !Context->GuestMemory.Verified ||
         Context->Vmcb == nullptr || Context->Hsave == nullptr ||
         Context->Iopm == nullptr || Context->Msrpm == nullptr ||
         Context->Npt.Pml4 == nullptr || Context->Npt.Pdpt == nullptr ||
@@ -352,7 +355,7 @@ static NTSTATUS SvmCollectContextResources(
     for (ULONG i = 0; i < RTL_NUMBER_OF(addresses); ++i)
     {
         const ULONG64 actualPa = (ULONG64)MmGetPhysicalAddress(addresses[i]).QuadPart;
-        if (actualPa != expectedPa[i] ||
+        if (expectedPa[i] == 0 || actualPa != expectedPa[i] ||
             (actualPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
             actualPa > MAXULONG64 - sizes[i])
             return STATUS_DATA_ERROR;
@@ -384,10 +387,9 @@ static NTSTATUS SvmVerifyAllProcessorResourceRanges(ULONG ProcessorCount)
             if (!NT_SUCCESS(status))
                 return status;
 
-            const ULONG limit = (j == i) ? 15 : 15;
             for (ULONG a = 0; a < 15; ++a)
             {
-                for (ULONG b = (j == i ? a + 1 : 0); b < limit; ++b)
+                for (ULONG b = (j == i ? a + 1 : 0); b < 15; ++b)
                 {
                     const ULONG64 aEnd = current[a].Base + current[a].Size;
                     const ULONG64 bEnd = previous[b].Base + previous[b].Size;
@@ -398,7 +400,7 @@ static NTSTATUS SvmVerifyAllProcessorResourceRanges(ULONG ProcessorCount)
         }
     }
 
-    SVM_TRACE("[SVM] Resource integrity: %lu/%lu CPU contexts; 15 ranges per CPU aligned, physically consistent and non-overlapping\\n",
+    SVM_TRACE("[SVM] Resource integrity: %lu/%lu CPU contexts; 15 ranges per CPU aligned, physically consistent and non-overlapping\n",
         ProcessorCount, ProcessorCount);
     return STATUS_SUCCESS;
 }
@@ -672,7 +674,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             status = SvmVmcbValidateNptConnection(context->Vmcb, &context->Npt);
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM][NPT] VMCB NestedCr3 connection failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM][NPT] VMCB NestedCr3 connection failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
