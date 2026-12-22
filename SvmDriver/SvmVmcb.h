@@ -6,6 +6,12 @@
 #define SVM_VMCB_PAGE_SIZE  0x1000
 #define SVM_VMCB_PAGE_ALIGN 0x1000
 
+// InterceptMisc1 is VMCB Control.Intercept[3] (offset 0x00C).
+#define SVM_VMCB_INTERCEPT_VMMCALL (1u << 1)
+#define SVM_VMCB_INTERCEPT_HLT     (1u << 24)
+#define SVM_VMCB_INTERCEPT_IOIO    (1u << 27)
+#define SVM_VMCB_INTERCEPT_MSR     (1u << 28)
+
 //
 // AMD64 APM Volume 2, Publication 24593, Revision 3.39,
 // Appendix B: Tables B-1 and B-2.
