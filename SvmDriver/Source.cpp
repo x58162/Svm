@@ -752,7 +752,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
     NTSTATUS integrityStatus = SvmVerifyAllProcessorResourceRanges(processorCount);
     if (!NT_SUCCESS(integrityStatus))
     {
-        DbgPrint("[SVM] Per-CPU resource integrity verification FAILED: 0x%08X\\n", integrityStatus);
+        DbgPrint("[SVM] Per-CPU resource integrity verification FAILED: 0x%08X\n", integrityStatus);
         FreeProcessorContexts();
         return integrityStatus;
     }
