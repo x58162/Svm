@@ -126,6 +126,106 @@ SvmVmcbVerifyLayout(
 }
 
 
+
+static BOOLEAN
+SvmVmcbIsCanonical48(_In_ ULONG64 Address)
+{
+    const ULONG64 upper = Address >> 48;
+    const BOOLEAN sign = ((Address >> 47) & 1) != 0;
+    return sign ? (upper == 0xFFFF) : (upper == 0);
+}
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmVmcbPrepareGuestStateTemplate(
+    _Inout_ PSVM_VMCB Vmcb,
+    _In_ ULONG64 GuestCr3,
+    _In_ ULONG64 GuestRip,
+    _In_ ULONG64 GuestRsp
+    )
+{
+    if (Vmcb == nullptr ||
+        (GuestCr3 & (SVM_VMCB_PAGE_SIZE - 1)) != 0 ||
+        !SvmVmcbIsCanonical48(GuestRip) ||
+        !SvmVmcbIsCanonical48(GuestRsp))
+        return STATUS_INVALID_PARAMETER;
+
+    PAGED_CODE();
+
+    // This is a deliberately non-runnable long-mode candidate. In particular,
+    // GDTR/IDTR/TR backing structures and a guest IDT/TSS are not installed.
+    // Do not set NestedControl, NestedCr3, EFER.SVME, or execute VMRUN here.
+    SVM_VMCB_STATE_SAVE_AREA* state = &Vmcb->StateSave;
+    RtlZeroMemory(state, sizeof(*state));
+
+    state->Cr0 = 0x80050033ULL;       // PE, MP, ET, NE, WP, AM, PG
+    state->Cr3 = GuestCr3;            // synthetic GPA; NPT maps it to host PA
+    state->Cr4 = (1ULL << 5);         // PAE required for long mode
+    state->Efer = (1ULL << 8) |       // LME
+                  (1ULL << 10) |      // LMA (candidate state)
+                  (1ULL << 11);       // NXE; SVME intentionally clear
+    state->Rflags = 0x2;
+    state->Rip = GuestRip;
+    state->Rsp = GuestRsp;
+    state->Cpl = 0;
+
+    // Flat ring-0 code/data segment cache templates.
+    state->Cs.Selector = 0x08;
+    state->Cs.Attributes = 0xA09B;    // present, ring 0, code, long mode
+    state->Cs.Limit = 0xFFFFFFFF;
+    state->Cs.Base = 0;
+
+    state->Ss.Selector = 0x10;
+    state->Ss.Attributes = 0xC093;    // present, ring 0, writable data
+    state->Ss.Limit = 0xFFFFFFFF;
+    state->Ss.Base = 0;
+
+    state->Ds = state->Ss;
+    state->Es = state->Ss;
+
+    // FS/GS are flat with zero bases for this isolated template.
+    state->Fs.Selector = 0;
+    state->Fs.Attributes = 0xC093;
+    state->Fs.Limit = 0xFFFFFFFF;
+    state->Fs.Base = 0;
+    state->Gs = state->Fs;
+
+    // Descriptor-table and task-register state is intentionally unusable
+    // until dedicated guest GDT/IDT/TSS pages and descriptors are built.
+    state->Gdtr.Selector = 0;
+    state->Gdtr.Attributes = 0;
+    state->Gdtr.Limit = 0;
+    state->Gdtr.Base = 0;
+    state->Idtr = state->Gdtr;
+    state->Ldtr = state->Gdtr;
+    state->Tr = state->Gdtr;
+
+    if ((state->Cr0 & ((1ULL << 0) | (1ULL << 31))) !=
+            ((1ULL << 0) | (1ULL << 31)) ||
+        (state->Cr4 & (1ULL << 5)) == 0 ||
+        (state->Efer & ((1ULL << 8) | (1ULL << 10))) !=
+            ((1ULL << 8) | (1ULL << 10)) ||
+        (state->Efer & (1ULL << 12)) != 0 ||
+        state->Cr3 != GuestCr3 || state->Rip != GuestRip ||
+        state->Rsp != GuestRsp || state->Rflags != 0x2 ||
+        state->Cs.Selector != 0x08 || state->Ss.Selector != 0x10)
+    {
+        RtlZeroMemory(state, sizeof(*state));
+        return STATUS_DATA_ERROR;
+    }
+
+    DbgPrint("[SVM][GUEST] VMCB long-mode state template populated: CR3=0x%llX RIP=0x%llX RSP=0x%llX CPL=0\\n",
+        (unsigned long long)state->Cr3,
+        (unsigned long long)state->Rip,
+        (unsigned long long)state->Rsp);
+    DbgPrint("[SVM][GUEST] CS=0x%04X SS=0x%04X CR0=0x%llX CR4=0x%llX EFER=0x%llX RFLAGS=0x%llX\\n",
+        state->Cs.Selector, state->Ss.Selector,
+        (unsigned long long)state->Cr0, (unsigned long long)state->Cr4,
+        (unsigned long long)state->Efer, (unsigned long long)state->Rflags);
+    DbgPrint("[SVM][GUEST] TEMPLATE ONLY: GDTR/IDTR/TR and guest GDT/IDT/TSS are not prepared; VMRUN prohibited\\n");
+    return STATUS_SUCCESS;
+}
+
 static BOOLEAN
 SvmAreBytesValue(
     _In_reads_bytes_(Length) const UCHAR* Buffer,

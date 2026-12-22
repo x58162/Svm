@@ -480,6 +480,25 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         // GuestMemory.GuestCr3 is a synthetic GPA backed by the six pages
         // mapped above. It remains model/preparation data and is deliberately
         // NOT copied into VMCB.StateSave.CR3; no runnable guest frame exists.
+        // Populate a clearly marked VMCB Guest State template using the
+        // dedicated Guest address-space values. This is not VMRUN-ready:
+        // descriptor tables and a valid TSS/IDT are still outstanding.
+        status = SvmVmcbPrepareGuestStateTemplate(
+            context->Vmcb,
+            context->GuestMemory.GuestCr3,
+            context->GuestMemory.GuestCodeGva,
+            context->GuestMemory.GuestStackGva);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] Guest-state template preparation failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+
+        // The template now contains the dedicated Guest CR3/RIP/RSP candidate.
+        // It must not be treated as a runnable guest until GDT/IDT/TSS,
+        // host transition and the hardware SVM lifecycle are implemented.
 
         if ((((ULONG_PTR)context->Vmcb) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
             (((ULONG64)context->VmcbPhysicalAddress.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
