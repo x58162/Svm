@@ -60,7 +60,6 @@ SvmGuestIdtBuildAndVerify(
     // error code, push a synthetic zero first. Every stub then pushes its
     // vector number and branches to a shared epilogue.
     ULONG cursor = (ULONG)SVM_GUEST_EXCEPTION_STUB_BASE;
-    ULONG stubBytes = 0;
     ULONG64 firstHandler = 0;
     ULONG64 lastHandler = 0;
 
@@ -88,24 +87,16 @@ SvmGuestIdtBuildAndVerify(
         else
         {
             code[cursor++] = 0x68; // push imm32 vector
-            *reinterpret_cast<ULONG32*>(code + cursor) = vector;
+            const ULONG32 immediate = vector;
+            RtlCopyMemory(code + cursor, &immediate, sizeof(immediate));
             cursor += sizeof(ULONG32);
         }
 
         code[cursor++] = 0xE9; // jmp rel32 to shared epilogue
-        const ULONG displacementOffset = cursor;
         cursor += sizeof(LONG32);
-        stubBytes += cursor - stubOffset;
-        UNREFERENCED_PARAMETER(displacementOffset);
     }
 
     const ULONG commonHandlerOffset = cursor;
-    for (ULONG vector = 0; vector < SVM_GUEST_IDT_ENTRY_COUNT; ++vector)
-    {
-        // Rewalk each stub to patch its rel32 branch. Stub sizes are derived
-        // from the vector's error-code shape and push-immediate encoding.
-        UNREFERENCED_PARAMETER(vector);
-    }
 
     // Reconstruct and patch branches in a second deterministic pass.
     cursor = (ULONG)SVM_GUEST_EXCEPTION_STUB_BASE;
@@ -117,7 +108,7 @@ SvmGuestIdtBuildAndVerify(
         const ULONG displacementOffset = cursor + 1;
         const LONG32 displacement =
             (LONG32)commonHandlerOffset - (LONG32)(displacementOffset + sizeof(LONG32));
-        *reinterpret_cast<LONG32*>(code + displacementOffset) = displacement;
+        RtlCopyMemory(code + displacementOffset, &displacement, sizeof(displacement));
         cursor = displacementOffset + sizeof(LONG32);
     }
 
