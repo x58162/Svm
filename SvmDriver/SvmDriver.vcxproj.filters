@@ -36,6 +36,9 @@
     <ClCompile Include="SvmGuestState.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="SvmGuestTables.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
     <ClCompile Include="SvmGuestIdt.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
@@ -51,6 +54,9 @@
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="SvmGuestState.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SvmGuestTables.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="SvmGuestIdt.h">
