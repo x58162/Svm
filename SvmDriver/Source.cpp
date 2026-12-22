@@ -5,6 +5,7 @@
 #include "SvmVmcb.h"
 #include "SvmNpt.h"
 #include "SvmGuestState.h"
+#include "SvmGuestMemory.h"
 
 #pragma intrinsic(__cpuid)
 #pragma intrinsic(__readmsr)
@@ -34,6 +35,7 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     BOOLEAN OriginalVmHsavePaSaved;
     BOOLEAN SvmAllowed;
     SVM_NPT_CONTEXT Npt;
+    SVM_GUEST_MEMORY_CONTEXT GuestMemory;
 } SVM_PROCESSOR_CONTEXT, *PSVM_PROCESSOR_CONTEXT;
 
 static SVM_PROCESSOR_CONTEXT g_ProcessorContexts[SVM_MAX_PROCESSORS] = {};
@@ -48,6 +50,7 @@ static VOID FreeProcessorContexts()
     for (ULONG i = 0; i < SVM_MAX_PROCESSORS; ++i)
     {
         PSVM_PROCESSOR_CONTEXT context = &g_ProcessorContexts[i];
+        SvmGuestMemoryFree(&context->GuestMemory);
         SvmNptFree(&context->Npt);
         if (context->Hsave != nullptr)
         {
@@ -364,6 +367,22 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         // The captured Windows execution context is diagnostic input only.
         // It is intentionally not copied into VMCB.StateSave because the
         // current NPT does not map a complete guest code/stack/page-table set.
+
+        status = SvmGuestMemoryBuildAndVerify(
+            &context->GuestMemory,
+            SVM_GUEST_GPA_BASE + ((ULONG64)i * SVM_GUEST_GPA_STRIDE)
+        );
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] Guest memory preparation failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+
+        // GuestMemory.GuestCr3 is a synthetic GPA for the guest page-table
+        // model. The current NPT does not map this guest GPA range, so it is
+        // deliberately NOT copied into VMCB.StateSave.CR3.
 
         if ((((ULONG_PTR)context->Vmcb) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
             (((ULONG64)context->VmcbPhysicalAddress.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
