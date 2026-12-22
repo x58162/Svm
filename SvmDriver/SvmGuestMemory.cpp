@@ -164,7 +164,7 @@ SvmGuestMemoryBuildAndVerify(
         Context->GuestIdtGpa | SVM_GUEST_PTE_PRESENT |
         SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX;
 
-    // Harmless placeholder bytes; this page is not executed in this stage.
+    // Initial bytes; SvmGuestIdtBuildAndVerify later writes the CPL0 vector stubs.
     ((PUCHAR)Context->CodePage)[0] = 0x90; // NOP
     ((PUCHAR)Context->CodePage)[1] = 0xC3; // RET
     RtlZeroMemory(Context->StackPage, SVM_GUEST_PAGE_SIZE);
