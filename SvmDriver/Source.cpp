@@ -218,7 +218,7 @@ SvmNptVerifyGuestMapping(
         (effectiveFlags & permissionMask) != (ExpectedFlags & permissionMask))
         return STATUS_DATA_ERROR;
 
-    SVM_TRACE("[SVM][NPT] WALK GPA=0x%llX -> HPA=0x%llX effective-flags=0x%llX PASS\\n",
+    SVM_TRACE("[SVM][NPT] WALK GPA=0x%llX -> HPA=0x%llX effective-flags=0x%llX PASS\n",
         (unsigned long long)GuestPhysicalAddress,
         (unsigned long long)resolvedHpa,
         (unsigned long long)effectiveFlags);
@@ -275,7 +275,7 @@ static NTSTATUS ValidatePreparedGuestState(
 
     if (!valid)
     {
-        DbgPrint("[SVM][GUEST] Final prepared-state consistency check FAILED: CR0=0x%llX CR3=0x%llX CR4=0x%llX EFER=0x%llX RIP=0x%llX RSP=0x%llX GDTR=0x%llX/%X TR=0x%llX/%X IDTR=0x%llX/%X\\n",
+        DbgPrint("[SVM][GUEST] Final prepared-state consistency check FAILED: CR0=0x%llX CR3=0x%llX CR4=0x%llX EFER=0x%llX RIP=0x%llX RSP=0x%llX GDTR=0x%llX/%X TR=0x%llX/%X IDTR=0x%llX/%X\n",
             (unsigned long long)state->Cr0,
             (unsigned long long)state->Cr3,
             (unsigned long long)state->Cr4,
@@ -288,7 +288,7 @@ static NTSTATUS ValidatePreparedGuestState(
         return STATUS_DATA_ERROR;
     }
 
-    SVM_TRACE("[SVM][GUEST] Final VMCB template consistency PASS: CR3/RIP/RSP/CS/SS/GDTR/TR/IDTR; software-only, not VMRUN validation\\n");
+    SVM_TRACE("[SVM][GUEST] Final VMCB template consistency PASS: CR3/RIP/RSP/CS/SS/GDTR/TR/IDTR; software-only, not VMRUN validation\n");
     return STATUS_SUCCESS;
 }
 
@@ -323,7 +323,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         );
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] CPU SVM MSR capture failed for context %lu: 0x%08X\\n",
+            DbgPrint("[SVM] CPU SVM MSR capture failed for context %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
@@ -334,7 +334,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         if (!g_SvmStatus.Cpu[i].SvmSupported || (context->VmCr & (1ULL << 4)) != 0)
         {
             DbgPrint(
-                "[SVM] CPU G%u:N%u cannot use SVM (CPUID SVM=%s, VM_CR.SVMDIS=%u)\\n",
+                "[SVM] CPU G%u:N%u cannot use SVM (CPUID SVM=%s, VM_CR.SVMDIS=%u)\n",
                 context->ProcessorNumber.Group,
                 context->ProcessorNumber.Number,
                 g_SvmStatus.Cpu[i].SvmSupported ? "YES" : "NO",
@@ -346,7 +346,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         context->SvmAllowed = TRUE;
 
         SVM_TRACE(
-            "[SVM] CPU G%u:N%u original EFER=0x%llX SVME=%s VM_HSAVE_PA=0x%llX VM_CR=0x%llX SVM allowed\\n",
+            "[SVM] CPU G%u:N%u original EFER=0x%llX SVME=%s VM_HSAVE_PA=0x%llX VM_CR=0x%llX SVM allowed\n",
             context->ProcessorNumber.Group,
             context->ProcessorNumber.Number,
             (unsigned long long)context->OriginalEfer,
@@ -397,7 +397,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         status = SvmPermissionMapsInitialize(context->Iopm, context->Msrpm);
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] Permission-map initialization failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] Permission-map initialization failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
@@ -412,7 +412,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         );
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] Permission-map connection failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] Permission-map connection failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
@@ -424,7 +424,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         );
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] VMCB interception policy failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] VMCB interception policy failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
@@ -438,7 +438,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         );
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] VMCB preparation check failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] VMCB preparation check failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
@@ -451,7 +451,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         );
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] Guest-state diagnostic validation failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] Guest-state diagnostic validation failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
@@ -466,7 +466,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         );
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] Guest memory preparation failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] Guest memory preparation failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
@@ -477,7 +477,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         status = SvmNptBuildAndVerify(&context->Npt, context->GuestMemory.GuestCr3);
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] NPT build/verification failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] NPT build/verification failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
@@ -515,7 +515,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
                 SVM_NPT_PRESENT | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] Guest GPA-to-HPA NPT mapping failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] Guest GPA-to-HPA NPT mapping failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
@@ -550,12 +550,12 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
                 SVM_NPT_PRESENT | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] Guest NPT walk verification failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] Guest NPT walk verification failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
         }
-        SVM_TRACE("[SVM][NPT] Seven Guest GPA-to-HPA mappings and four-level walks PASS for CPU index %lu\\n", i);
+        SVM_TRACE("[SVM][NPT] Seven Guest GPA-to-HPA mappings and four-level walks PASS for CPU index %lu\n", i);
 
         // GuestMemory.GuestCr3 is a synthetic GPA backed by the seven mapped pages
         // above. It remains model/preparation data and is deliberately
@@ -570,7 +570,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             context->GuestMemory.GuestStackGva);
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] Guest-state template preparation failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] Guest-state template preparation failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
@@ -579,7 +579,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         status = SvmGuestTablesBuildAndVerify(&context->GuestMemory, context->Vmcb);
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] Guest GDT/TSS preparation failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] Guest GDT/TSS preparation failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
@@ -588,7 +588,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         status = SvmGuestIdtBuildAndVerify(&context->GuestMemory, context->Vmcb);
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] Guest IDT preparation failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] Guest IDT preparation failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
@@ -600,7 +600,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         status = ValidatePreparedGuestState(context);
         if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM] Final Guest State consistency check failed for CPU index %lu: 0x%08X\\n",
+            DbgPrint("[SVM] Final Guest State consistency check failed for CPU index %lu: 0x%08X\n",
                 i, status);
             FreeProcessorContexts();
             return status;
@@ -714,7 +714,7 @@ static VOID DiagnoseAllProcessors()
         g_SvmStatus.ProcessorCount = SVM_MAX_PROCESSORS;
         g_SvmStatus.DiagnosticSuccess = FALSE;
         SVM_TRACE(
-            "[SVM] Active processor count %lu exceeds supported limit %u; diagnostic skipped.\\n",
+            "[SVM] Active processor count %lu exceeds supported limit %u; diagnostic skipped.\n",
             activeProcessorCount,
             SVM_MAX_PROCESSORS
         );
@@ -951,7 +951,7 @@ static NTSTATUS DispatchDeviceControl(
             if (allAffinityVerified)
                 result->Flags |= SVM_FLAG_CPU_AFFINITY_VERIFIED;
             if (allSvmStateSaved && allSvmAllowed)
-                SVM_TRACE("[SVM] All CPU original EFER states saved; SVM permission checks passed\\n");
+                SVM_TRACE("[SVM] All CPU original EFER states saved; SVM permission checks passed\n");
             if (allAligned)
             {
                 result->Flags |= SVM_FLAG_VMCB_ALIGNED;
@@ -981,7 +981,7 @@ static VOID DriverUnload(PDRIVER_OBJECT DriverObject)
     UNREFERENCED_PARAMETER(DriverObject);
     PAGED_CODE();
 
-    SVM_EVENT("[SVM][LIFECYCLE] DriverUnload entered\\n");
+    SVM_EVENT("[SVM][LIFECYCLE] DriverUnload entered\n");
 
     KeWaitForSingleObject(
         &g_VmcbMutex,
@@ -1005,7 +1005,7 @@ static VOID DriverUnload(PDRIVER_OBJECT DriverObject)
         g_DeviceObject = nullptr;
     }
 
-    SVM_EVENT("[SVM][LIFECYCLE] DriverUnload completed\\n");
+    SVM_EVENT("[SVM][LIFECYCLE] DriverUnload completed\n");
 }
 
 // ============================================================
@@ -1021,7 +1021,7 @@ NTSTATUS DriverEntry(
     UNREFERENCED_PARAMETER(RegistryPath);
 
     // This must be the first driver-owned message: it proves DriverEntry ran.
-    SVM_EVENT("[SVM][LIFECYCLE] DriverEntry entered\\n");
+    SVM_EVENT("[SVM][LIFECYCLE] DriverEntry entered\n");
 
     KeInitializeMutex(&g_VmcbMutex, 0);
 
@@ -1043,7 +1043,7 @@ NTSTATUS DriverEntry(
 
     if (!NT_SUCCESS(status))
     {
-        SVM_EVENT("[SVM][ERROR] IoCreateDevice failed: 0x%08X\\n", status);
+        SVM_EVENT("[SVM][ERROR] IoCreateDevice failed: 0x%08X\n", status);
         return status;
     }
 
@@ -1051,7 +1051,7 @@ NTSTATUS DriverEntry(
 
     if (!NT_SUCCESS(status))
     {
-        SVM_EVENT("[SVM][ERROR] IoCreateSymbolicLink failed: 0x%08X\\n", status);
+        SVM_EVENT("[SVM][ERROR] IoCreateSymbolicLink failed: 0x%08X\n", status);
         IoDeleteDevice(g_DeviceObject);
         g_DeviceObject = nullptr;
         return status;
@@ -1069,13 +1069,10 @@ NTSTATUS DriverEntry(
 
     g_DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
 
-    SVM_EVENT("[SVM][LIFECYCLE] DriverEntry completed; device initialized; verbose trace %s\\n",
-        
 #if defined(SVM_VERBOSE_LOG)
-        "ON"
+    SVM_EVENT("[SVM][LIFECYCLE] DriverEntry completed; device initialized; verbose trace ON\n");
 #else
-        "OFF"
+    SVM_EVENT("[SVM][LIFECYCLE] DriverEntry completed; device initialized; verbose trace OFF\n");
 #endif
-    );
     return STATUS_SUCCESS;
 }
