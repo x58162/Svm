@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ntddk.h>
+#include "SvmNpt.h"
 
 #define SVM_VMCB_PAGE_SIZE  0x1000
 #define SVM_VMCB_PAGE_ALIGN 0x1000
@@ -206,6 +207,20 @@ SvmVmcbConnectPermissionMaps(
     _In_ PHYSICAL_ADDRESS IopmPhysicalAddress,
     _In_ PVOID Msrpm,
     _In_ PHYSICAL_ADDRESS MsrpmPhysicalAddress
+    );
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmVmcbConnectNpt(
+    _Inout_ PSVM_VMCB Vmcb,
+    _In_ const SVM_NPT_CONTEXT* Npt
+    );
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmVmcbValidateNptConnection(
+    _In_ const SVM_VMCB* Vmcb,
+    _In_ const SVM_NPT_CONTEXT* Npt
     );
 
 _IRQL_requires_(PASSIVE_LEVEL)
