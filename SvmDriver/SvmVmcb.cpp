@@ -128,6 +128,68 @@ SvmVmcbVerifyLayout(
 
 
 
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmVmcbConnectNpt(
+    _Inout_ PSVM_VMCB Vmcb,
+    _In_ const SVM_NPT_CONTEXT* Npt
+    )
+{
+    if (Vmcb == nullptr || Npt == nullptr || !Npt->Verified ||
+        Npt->Pml4 == nullptr || Npt->Pdpt == nullptr ||
+        Npt->Pd == nullptr || Npt->Pt == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    PAGED_CODE();
+
+    const ULONG64 rootPa = (ULONG64)Npt->Pml4PhysicalAddress.QuadPart;
+    if ((rootPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        MmGetPhysicalAddress(Npt->Pml4).QuadPart != Npt->Pml4PhysicalAddress.QuadPart)
+        return STATUS_DATATYPE_MISALIGNMENT;
+
+    // AMD VMCB Nested Control bit 0 enables nested paging. NestedCr3 is
+    // the host physical address of the NPT PML4, not the guest CR3.
+    Vmcb->Control.NestedCr3 = rootPa;
+    Vmcb->Control.NestedControl |= 1ULL;
+    Vmcb->Control.VmcbCleanBits = 0;
+
+    if (Vmcb->Control.NestedCr3 != rootPa ||
+        (Vmcb->Control.NestedControl & 1ULL) == 0 ||
+        (Vmcb->Control.NestedCr3 & (SVM_VMCB_PAGE_ALIGN - 1)) != 0)
+    {
+        Vmcb->Control.NestedCr3 = 0;
+        Vmcb->Control.NestedControl &= ~1ULL;
+        return STATUS_DATA_ERROR;
+    }
+
+    SVM_DETAIL("[SVM][NPT] VMCB NestedCr3 connected to NPT PML4 PA=0x%llX; software linkage verified; VMRUN not executed\\n",
+        (unsigned long long)rootPa);
+    return STATUS_SUCCESS;
+}
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmVmcbValidateNptConnection(
+    _In_ const SVM_VMCB* Vmcb,
+    _In_ const SVM_NPT_CONTEXT* Npt
+    )
+{
+    if (Vmcb == nullptr || Npt == nullptr || !Npt->Verified ||
+        Npt->Pml4 == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    PAGED_CODE();
+
+    const ULONG64 rootPa = (ULONG64)Npt->Pml4PhysicalAddress.QuadPart;
+    if (Vmcb->Control.NestedCr3 != rootPa ||
+        (Vmcb->Control.NestedControl & 1ULL) == 0 ||
+        MmGetPhysicalAddress(Npt->Pml4).QuadPart != Npt->Pml4PhysicalAddress.QuadPart)
+        return STATUS_DATA_ERROR;
+
+    return STATUS_SUCCESS;
+}
+
 static BOOLEAN
 SvmVmcbIsCanonical48(_In_ ULONG64 Address)
 {
