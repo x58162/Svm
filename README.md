@@ -215,3 +215,20 @@ placeholders and no runnable guest frame or complete guest transition exists.
   interrupt has been delivered to this code in hardware.
 - EFER.SVME remains disabled, VM_HSAVE_PA is not programmed, NestedPaging is
   not activated, and VMRUN is not executed.
+
+## Final Guest State consistency gate (software-only)
+
+After Guest Memory/NPT mappings and the Guest GDT/TSS/IDT have been built,
+the driver now runs a final consistency check against the assembled VMCB
+State Save Area. It checks the selected CR0/CR4/EFER bits, page-aligned Guest
+CR3, canonical Guest RIP/RSP, CPL and CS/SS selectors/cache attributes, plus
+the populated GDTR/TR/IDTR bases and limits. It also requires the Guest Memory
+and NPT preparation contexts to report verified.
+
+A PASS means these in-memory structures agree with the lab's current constants.
+It does **not** establish that AMD hardware will accept the VMCB on VMRUN,
+that the exception stubs have executed, or that a complete host/guest
+transition exists. In particular, EFER state semantics and all remaining
+architectural VMRUN preconditions still require independent validation before
+any VM entry experiment. EFER.SVME remains disabled, VM_HSAVE_PA is not
+programmed, NestedPaging is not activated, and VMRUN remains prohibited.
