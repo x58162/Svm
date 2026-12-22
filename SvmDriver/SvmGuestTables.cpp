@@ -1,4 +1,5 @@
 #include "SvmGuestTables.h"
+#include "SvmLog.h"
 
 static ULONG64
 SvmGuestMakeSegmentDescriptor(
@@ -103,12 +104,12 @@ SvmGuestTablesBuildAndVerify(
     const BOOLEAN valid = (validMask == expectedMask);
     if (!valid)
     {
-        DbgPrint("[SVM][GDT/TSS] Validation mask=0x%04X expected=0x%04X GDT0=0x%llX GDT1=0x%llX GDT2=0x%llX GDT3=0x%llX GDT4=0x%llX\\n",
+        SVM_TRACE("[SVM][GDT/TSS] Validation mask=0x%04X expected=0x%04X GDT0=0x%llX GDT1=0x%llX GDT2=0x%llX GDT3=0x%llX GDT4=0x%llX\\n",
             validMask, expectedMask,
             (unsigned long long)gdt[0], (unsigned long long)gdt[1],
             (unsigned long long)gdt[2], (unsigned long long)gdt[3],
             (unsigned long long)gdt[4]);
-        DbgPrint("[SVM][GDT/TSS] GDTR base=0x%llX limit=0x%X TR sel=0x%X attr=0x%X base=0x%llX limit=0x%X RSP0=0x%llX IOMAP=0x%X expected GDT=0x%llX TSS=0x%llX\\n",
+        SVM_TRACE("[SVM][GDT/TSS] GDTR base=0x%llX limit=0x%X TR sel=0x%X attr=0x%X base=0x%llX limit=0x%X RSP0=0x%llX IOMAP=0x%X expected GDT=0x%llX TSS=0x%llX\\n",
             (unsigned long long)Vmcb->StateSave.Gdtr.Base,
             Vmcb->StateSave.Gdtr.Limit,
             Vmcb->StateSave.Tr.Selector,
@@ -130,15 +131,15 @@ SvmGuestTablesBuildAndVerify(
         return STATUS_DATA_ERROR;
     }
 
-    DbgPrint("[SVM][GDT] Guest GDT built: GVA=0x%llX limit=0x%X entries=5 (null/code/data/TSS) PASS\n",
+    SVM_TRACE("[SVM][GDT] Guest GDT built: GVA=0x%llX limit=0x%X entries=5 (null/code/data/TSS) PASS\n",
         (unsigned long long)SVM_GUEST_GDT_GVA,
         Vmcb->StateSave.Gdtr.Limit);
-    DbgPrint("[SVM][TSS] Guest TSS64 built: GVA=0x%llX limit=0x%X selector=0x%X RSP0=0x%llX I/O-map-base=0x%X PASS\n",
+    SVM_TRACE("[SVM][TSS] Guest TSS64 built: GVA=0x%llX limit=0x%X selector=0x%X RSP0=0x%llX I/O-map-base=0x%X PASS\n",
         (unsigned long long)SVM_GUEST_TSS_GVA,
         Vmcb->StateSave.Tr.Limit,
         Vmcb->StateSave.Tr.Selector,
         (unsigned long long)tss->Rsp0,
         tss->IoMapBase);
-    DbgPrint("[SVM][GDT/TSS] Backing pages already covered by Guest GVA and NPT mappings; IDTR remains unset; VMRUN prohibited\n");
+    SVM_TRACE("[SVM][GDT/TSS] Backing pages already covered by Guest GVA and NPT mappings; IDTR remains unset; VMRUN prohibited\n");
     return STATUS_SUCCESS;
 }
