@@ -356,8 +356,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         }
 
         // The captured Windows execution context is diagnostic input only.
-        // It is intentionally not copied into VMCB.StateSave because the
-        // current NPT does not map a complete guest code/stack/page-table set.
+        // It is not a valid guest frame and is never copied into VMCB.StateSave.
 
         status = SvmGuestMemoryBuildAndVerify(
             &context->GuestMemory,
@@ -416,9 +415,9 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         }
         DbgPrint("[SVM][NPT] Guest page-table, code and stack GPA-to-HPA mappings PASS for CPU index %lu\\n", i);
 
-        // GuestMemory.GuestCr3 is a synthetic GPA for the guest page-table
-        // model. The current NPT does not map this guest GPA range, so it is
-        // deliberately NOT copied into VMCB.StateSave.CR3.
+        // GuestMemory.GuestCr3 is a synthetic GPA backed by the six pages
+        // mapped above. It remains model/preparation data and is deliberately
+        // NOT copied into VMCB.StateSave.CR3; no runnable guest frame exists.
 
         if ((((ULONG_PTR)context->Vmcb) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
             (((ULONG64)context->VmcbPhysicalAddress.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
