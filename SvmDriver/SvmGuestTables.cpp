@@ -64,7 +64,7 @@ SvmGuestTablesBuildAndVerify(
     // GDT: null, 64-bit ring-0 code, ring-0 data, 64-bit TSS (two slots).
     gdt[1] = SvmGuestMakeSegmentDescriptor(0, 0xFFFFF, 0x9B, 0xA);
     gdt[2] = SvmGuestMakeSegmentDescriptor(0, 0xFFFFF, 0x93, 0xC);
-    SvmGuestWriteTssDescriptor(gdt + 3, SVM_GUEST_TSS_GVA,
+    SvmGuestWriteTssDescriptor(gdt, SVM_GUEST_TSS_GVA,
         sizeof(SVM_GUEST_TSS64) - 1);
 
     // RSP0 points to the top of the existing one-page guest stack.
