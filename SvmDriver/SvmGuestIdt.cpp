@@ -200,6 +200,7 @@ SvmGuestIdtBuildAndVerify(
 
     if (validCount != SVM_GUEST_IDT_ENTRY_COUNT ||
         validStubCount != SVM_GUEST_IDT_ENTRY_COUNT ||
+        verifyCursor != commonHandlerOffset ||
         !epilogueValid ||
         Vmcb->StateSave.Idtr.Base != SVM_GUEST_IDT_GVA ||
         Vmcb->StateSave.Idtr.Limit != SVM_GUEST_IDT_LIMIT ||
@@ -213,7 +214,7 @@ SvmGuestIdtBuildAndVerify(
     DbgPrint("[SVM][IDT] 256 x 16-byte interrupt gates built: GVA=0x%llX limit=0x%X selector=0x08 attr=0x8E PASS\n",
         (unsigned long long)GuestMemory->GuestIdtGva,
         Vmcb->StateSave.Idtr.Limit);
-    DbgPrint("[SVM][IDT] Exception stubs: first=0x%llX last=0x%llX common=0x%llX bytes=0x%X PASS\n",
+    DbgPrint("[SVM][IDT] Vector stubs: first=0x%llX last=0x%llX common=0x%llX bytes=0x%X PASS\n",
         (unsigned long long)firstHandler,
         (unsigned long long)lastHandler,
         (unsigned long long)(GuestMemory->GuestCodeGva + commonHandlerOffset),
