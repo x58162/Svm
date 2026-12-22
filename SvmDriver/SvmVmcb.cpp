@@ -380,20 +380,22 @@ SvmVmcbConfigureInterceptionPolicy(
     Vmcb->Control.GuestAsid = 1;
     Vmcb->Control.TlbControl = 1;
 
-    // Intercept vector at VMCB offset 0x00C: bit 27 IOIO_PROT,
-    // bit 28 MSR_PROT. The maps above are configured to intercept all.
-    Vmcb->Control.Intercept[3] |= ((1u << 27) | (1u << 28));
+    // InterceptMisc1 at VMCB offset 0x00C: VMMCALL and HLT provide
+    // deterministic guest exit points; IOIO/MSR remain fully intercepted.
+    const ULONG requiredMisc1 =
+        SVM_VMCB_INTERCEPT_VMMCALL | SVM_VMCB_INTERCEPT_HLT |
+        SVM_VMCB_INTERCEPT_IOIO | SVM_VMCB_INTERCEPT_MSR;
+    Vmcb->Control.Intercept[3] |= requiredMisc1;
     Vmcb->Control.VmcbCleanBits = 0;
 
     if (Vmcb->Control.GuestAsid == 0 ||
         Vmcb->Control.GuestAsid >= MaxAsid ||
         Vmcb->Control.TlbControl != 1 ||
-        (Vmcb->Control.Intercept[3] & ((1u << 27) | (1u << 28))) !=
-            ((1u << 27) | (1u << 28)) ||
+        (Vmcb->Control.Intercept[3] & requiredMisc1) != requiredMisc1 ||
         Vmcb->Control.VmcbCleanBits != 0)
         return STATUS_DATA_ERROR;
 
-    SVM_DETAIL("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL IOIO_PROT=ON MSR_PROT=ON\\n",
+    SVM_DETAIL("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL VMMCALL=ON HLT=ON IOIO_PROT=ON MSR_PROT=ON\\n",
         MaxAsid);
     return STATUS_SUCCESS;
 }
