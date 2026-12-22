@@ -164,7 +164,7 @@ a read-only executable code mapping and a writable, non-executable stack mapping
 A software walk validates the two GVA-to-synthetic-GPA translations and records
 the host physical addresses of the backing pages.
 
-The driver now performs a software four-level NPT walk for each of the six
+The driver now performs a software four-level NPT walk for each of the seven
 installed Guest GPA mappings. Each resolved HPA page and effective permission
 set is compared with the expected host backing page. This is table validation
 only; nested paging is not activated in hardware.
@@ -186,7 +186,7 @@ placeholders and no runnable guest frame or complete guest transition exists.
 ## Guest GDT and TSS preparation (non-runnable stage)
 
 - Added `SvmGuestTables.h/.cpp` to build a five-entry Guest GDT: null, ring-0
-  long-mode code, ring-0 data, and a two-slot 64-bit available TSS descriptor.
+  long-mode code, ring-0 data, and a two-slot 64-bit busy TSS descriptor.
 - The GDT is placed in the unused tail of the existing read-only Guest code page.
   The 64-bit TSS is placed in the unused tail of the existing writable/NX Guest
   stack page, so both remain covered by the existing Guest page-table and NPT
