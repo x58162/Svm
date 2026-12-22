@@ -32,5 +32,6 @@ typedef struct _SVM_GUEST_STATE_SNAPSHOT
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS
 SvmGuestStateCaptureAndReport(
+    _In_ const PROCESSOR_NUMBER* TargetProcessor,
     _Out_ PSVM_GUEST_STATE_SNAPSHOT Snapshot
     );
