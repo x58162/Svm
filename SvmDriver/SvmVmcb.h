@@ -210,6 +210,15 @@ SvmVmcbConnectPermissionMaps(
 
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS
+SvmVmcbPrepareGuestStateTemplate(
+    _Inout_ PSVM_VMCB Vmcb,
+    _In_ ULONG64 GuestCr3,
+    _In_ ULONG64 GuestRip,
+    _In_ ULONG64 GuestRsp
+    );
+
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
 SvmVmcbValidatePreparation(
     _In_ PSVM_VMCB Vmcb,
     _In_ PHYSICAL_ADDRESS VmcbPhysicalAddress,
