@@ -65,6 +65,10 @@ SvmGuestIdtBuildAndVerify(
 
     for (ULONG vector = 0; vector < SVM_GUEST_IDT_ENTRY_COUNT; ++vector)
     {
+        // The largest stub is 12 bytes (dummy error + imm32 vector + rel32).
+        if (cursor > SVM_GUEST_PAGE_SIZE - 12)
+            return STATUS_BUFFER_OVERFLOW;
+
         const ULONG stubOffset = cursor;
         const ULONG64 handlerGva = GuestMemory->GuestCodeGva + stubOffset;
         if (vector == 0)
