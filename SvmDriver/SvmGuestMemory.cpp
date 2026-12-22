@@ -45,6 +45,8 @@ SvmGuestMemoryFree(_Inout_ PSVM_GUEST_MEMORY_CONTEXT Context)
 
     PAGED_CODE();
 
+    if (Context->IdtPage != nullptr)
+        MmFreeContiguousMemory(Context->IdtPage);
     if (Context->StackPage != nullptr)
         MmFreeContiguousMemory(Context->StackPage);
     if (Context->CodePage != nullptr)
@@ -105,7 +107,7 @@ SvmGuestMemoryBuildAndVerify(
     PAGED_CODE();
     RtlZeroMemory(Context, sizeof(*Context));
 
-    if (GuestGpaBase > (SVM_GUEST_ADDRESS_MASK - (5 * SVM_GUEST_PAGE_SIZE)))
+    if (GuestGpaBase > (SVM_GUEST_ADDRESS_MASK - (6 * SVM_GUEST_PAGE_SIZE)))
         return STATUS_INTEGER_OVERFLOW;
 
     const ULONG64 pml4Gpa = GuestGpaBase;
@@ -135,11 +137,15 @@ SvmGuestMemoryBuildAndVerify(
     status = SvmGuestAllocatePage(
         &Context->StackPage, &Context->StackHostPa);
     if (!NT_SUCCESS(status)) goto Failure;
+    status = SvmGuestAllocatePage(
+        &Context->IdtPage, &Context->IdtHostPa);
+    if (!NT_SUCCESS(status)) goto Failure;
 
     // Synthetic GPA layout: PML4, PDPT, PD, PT, code, stack.
     // These are guest-physical addresses, not the host PAs returned by MmGetPhysicalAddress.
     Context->GuestCodeGpa = GuestGpaBase + (4 * SVM_GUEST_PAGE_SIZE);
     Context->GuestStackGpa = GuestGpaBase + (5 * SVM_GUEST_PAGE_SIZE);
+    Context->GuestIdtGpa = GuestGpaBase + (6 * SVM_GUEST_PAGE_SIZE);
 
     UNREFERENCED_PARAMETER(pml4Gpa);
     Context->Pml4->Entry[0] = pdptGpa | SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_USER;
@@ -152,15 +158,20 @@ SvmGuestMemoryBuildAndVerify(
     Context->Pt->Entry[1] =
         Context->GuestStackGpa | SVM_GUEST_PTE_PRESENT |
         SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX;
+    Context->Pt->Entry[2] =
+        Context->GuestIdtGpa | SVM_GUEST_PTE_PRESENT |
+        SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX;
 
     // Harmless placeholder bytes; this page is not executed in this stage.
     ((PUCHAR)Context->CodePage)[0] = 0x90; // NOP
     ((PUCHAR)Context->CodePage)[1] = 0xC3; // RET
     RtlZeroMemory(Context->StackPage, SVM_GUEST_PAGE_SIZE);
+    RtlZeroMemory(Context->IdtPage, SVM_GUEST_PAGE_SIZE);
 
     Context->GuestCr3 = pml4Gpa;
     Context->GuestCodeGva = SVM_GUEST_CODE_GVA;
     Context->GuestStackGva = SVM_GUEST_STACK_GVA + SVM_GUEST_PAGE_SIZE - sizeof(ULONG64);
+    Context->GuestIdtGva = SVM_GUEST_IDT_GVA;
 
     if (!SvmGuestResolveGva(Context, Context->GuestCodeGva,
             &codeResolvedGpa, &codeLeaf) ||
