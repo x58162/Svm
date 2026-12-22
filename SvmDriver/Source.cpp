@@ -695,15 +695,13 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
         context->NptConnected = TRUE;
-        SVM_DETAIL("[SVM][NPT] CPU index %lu NestedCr3=0x%llX NPT-enable=ON (software linkage only)\\n",
+        SVM_DETAIL("[SVM][NPT] CPU index %lu NestedCr3=0x%llX NPT-enable=ON (software linkage only)\n",
             i, (unsigned long long)context->Vmcb->Control.NestedCr3);
 
         // GuestMemory.GuestCr3 is a synthetic GPA backed by the seven mapped pages
-        // above. It remains model/preparation data and is deliberately
-        // NOT copied into VMCB.StateSave.CR3; no runnable guest frame exists.
-        // Populate a clearly marked VMCB Guest State template using the
-        // dedicated Guest address-space values. This is not VMRUN-ready:
-        // descriptor tables and a valid TSS/IDT are still outstanding.
+        // above. The isolated test Guest uses this address space; no Host Windows
+        // execution state is copied into it and no SVM entry instruction is issued.
+        // GDT/TSS/IDT and the deterministic exit payload are validated below.
         status = SvmVmcbPrepareGuestStateTemplate(
             context->Vmcb,
             context->GuestMemory.GuestCr3,
@@ -773,7 +771,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
     }
 
     SVM_TRACE(
-        "[SVM] Processor contexts prepared: %lu/%lu; resource ranges unique; NPT roots linked; VMRUN NOT EXECUTED\\n",
+        "[SVM] Processor contexts prepared: %lu/%lu; resource ranges unique; NPT roots linked; VMRUN NOT EXECUTED\n",
         g_ProcessorContextCount,
         processorCount
     );
@@ -1106,7 +1104,7 @@ static NTSTATUS DispatchDeviceControl(
             if (allAffinityVerified)
                 result->Flags |= SVM_FLAG_CPU_AFFINITY_VERIFIED;
             if (allSvmStateSaved && allSvmAllowed)
-                SVM_DETAIL("[SVM] All CPU original EFER states saved; SVM permission checks passed\\n");
+                SVM_DETAIL("[SVM] All CPU original EFER states saved; SVM permission checks passed\n");
             if (allAligned)
             {
                 result->Flags |= SVM_FLAG_VMCB_ALIGNED;
