@@ -161,6 +161,7 @@
     <ClCompile Include="SvmGuestIdt.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClInclude Include="SvmLog.h" />
     <ClInclude Include="SvmVmcb.h" />
     <ClInclude Include="SvmNpt.h" />
     <ClInclude Include="SvmGuestState.h" />

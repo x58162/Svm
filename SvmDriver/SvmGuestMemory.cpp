@@ -1,4 +1,5 @@
 #include "SvmGuestMemory.h"
+#include "SvmLog.h"
 
 static NTSTATUS
 SvmGuestAllocatePage(
@@ -194,15 +195,15 @@ SvmGuestMemoryBuildAndVerify(
     }
 
     Context->Verified = TRUE;
-    DbgPrint("[SVM][GUESTMEM] Four-level Guest page-table model PASS\n");
-    DbgPrint("[SVM][GUESTMEM] GuestCR3(GPA)=0x%llX Code GVA=0x%llX -> GPA=0x%llX\n",
+    SVM_TRACE("[SVM][GUESTMEM] Four-level Guest page-table model PASS\n");
+    SVM_TRACE("[SVM][GUESTMEM] GuestCR3(GPA)=0x%llX Code GVA=0x%llX -> GPA=0x%llX\n",
         (unsigned long long)Context->GuestCr3,
         (unsigned long long)Context->GuestCodeGva,
         (unsigned long long)codeResolvedGpa);
-    DbgPrint("[SVM][GUESTMEM] Stack GVA=0x%llX -> GPA=0x%llX (RW+NX)\n",
+    SVM_TRACE("[SVM][GUESTMEM] Stack GVA=0x%llX -> GPA=0x%llX (RW+NX)\n",
         (unsigned long long)Context->GuestStackGva,
         (unsigned long long)stackResolvedGpa);
-    DbgPrint("[SVM][GUESTMEM] Host backing PAs: PML4=0x%llX PDPT=0x%llX PD=0x%llX PT=0x%llX Code=0x%llX Stack=0x%llX IDT=0x%llX\n",
+    SVM_TRACE("[SVM][GUESTMEM] Host backing PAs: PML4=0x%llX PDPT=0x%llX PD=0x%llX PT=0x%llX Code=0x%llX Stack=0x%llX IDT=0x%llX\n",
         (unsigned long long)Context->Pml4HostPa.QuadPart,
         (unsigned long long)Context->PdptHostPa.QuadPart,
         (unsigned long long)Context->PdHostPa.QuadPart,
@@ -210,10 +211,10 @@ SvmGuestMemoryBuildAndVerify(
         (unsigned long long)Context->CodeHostPa.QuadPart,
         (unsigned long long)Context->StackHostPa.QuadPart,
         (unsigned long long)Context->IdtHostPa.QuadPart);
-    DbgPrint("[SVM][GUESTMEM] IDT GVA=0x%llX -> GPA=0x%llX (RO+NX) PASS\n",
+    SVM_TRACE("[SVM][GUESTMEM] IDT GVA=0x%llX -> GPA=0x%llX (RO+NX) PASS\n",
         (unsigned long long)Context->GuestIdtGva,
         (unsigned long long)idtResolvedGpa);
-    DbgPrint("[SVM][GUESTMEM] GPA values are synthetic; caller must connect seven pages to NPT. VMRUN remains disabled.\n");
+    SVM_TRACE("[SVM][GUESTMEM] GPA values are synthetic; caller must connect seven pages to NPT. VMRUN remains disabled.\n");
     return STATUS_SUCCESS;
 
 Failure:

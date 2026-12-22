@@ -1,4 +1,5 @@
 #include <ntddk.h>
+#include "SvmLog.h"
 #include <intrin.h>
 
 #include "..\\include\\SvmShared.h"
@@ -125,7 +126,7 @@ static NTSTATUS VerifyCurrentProcessorAffinity(
         return STATUS_UNSUCCESSFUL;
     }
 
-    DbgPrint(
+    SVM_TRACE(
         "[SVM] CPU affinity verified: target G%u:N%u current G%u:N%u\n",
         TargetProcessor->Group,
         TargetProcessor->Number,
@@ -217,7 +218,7 @@ SvmNptVerifyGuestMapping(
         (effectiveFlags & permissionMask) != (ExpectedFlags & permissionMask))
         return STATUS_DATA_ERROR;
 
-    DbgPrint("[SVM][NPT] WALK GPA=0x%llX -> HPA=0x%llX effective-flags=0x%llX PASS\\n",
+    SVM_TRACE("[SVM][NPT] WALK GPA=0x%llX -> HPA=0x%llX effective-flags=0x%llX PASS\\n",
         (unsigned long long)GuestPhysicalAddress,
         (unsigned long long)resolvedHpa,
         (unsigned long long)effectiveFlags);
@@ -287,7 +288,7 @@ static NTSTATUS ValidatePreparedGuestState(
         return STATUS_DATA_ERROR;
     }
 
-    DbgPrint("[SVM][GUEST] Final VMCB template consistency PASS: CR3/RIP/RSP/CS/SS/GDTR/TR/IDTR; software-only, not VMRUN validation\\n");
+    SVM_TRACE("[SVM][GUEST] Final VMCB template consistency PASS: CR3/RIP/RSP/CS/SS/GDTR/TR/IDTR; software-only, not VMRUN validation\\n");
     return STATUS_SUCCESS;
 }
 
@@ -344,7 +345,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         }
         context->SvmAllowed = TRUE;
 
-        DbgPrint(
+        SVM_TRACE(
             "[SVM] CPU G%u:N%u original EFER=0x%llX SVME=%s VM_HSAVE_PA=0x%llX VM_CR=0x%llX SVM allowed\\n",
             context->ProcessorNumber.Group,
             context->ProcessorNumber.Number,
@@ -554,7 +555,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             FreeProcessorContexts();
             return status;
         }
-        DbgPrint("[SVM][NPT] Seven Guest GPA-to-HPA mappings and four-level walks PASS for CPU index %lu\\n", i);
+        SVM_TRACE("[SVM][NPT] Seven Guest GPA-to-HPA mappings and four-level walks PASS for CPU index %lu\\n", i);
 
         // GuestMemory.GuestCr3 is a synthetic GPA backed by the seven mapped pages
         // above. It remains model/preparation data and is deliberately
@@ -615,11 +616,11 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         }
 
         ++g_ProcessorContextCount;
-        DbgPrint("[SVM] CPU Group %u Number %u Context %lu\n",
+        SVM_TRACE("[SVM] CPU Group %u Number %u Context %lu\n",
             context->ProcessorNumber.Group, context->ProcessorNumber.Number, i);
-        DbgPrint("[SVM]   VMCB VA=%p PA=%llX Verified=YES\n",
+        SVM_TRACE("[SVM]   VMCB VA=%p PA=%llX Verified=YES\n",
             context->Vmcb, (unsigned long long)context->VmcbPhysicalAddress.QuadPart);
-        DbgPrint("[SVM]   HSAVE VA=%p PA=%llX Aligned=YES\n",
+        SVM_TRACE("[SVM]   HSAVE VA=%p PA=%llX Aligned=YES\n",
             context->Hsave, (unsigned long long)context->HsavePhysicalAddress.QuadPart);
     }
     return STATUS_SUCCESS;
@@ -712,7 +713,7 @@ static VOID DiagnoseAllProcessors()
     {
         g_SvmStatus.ProcessorCount = SVM_MAX_PROCESSORS;
         g_SvmStatus.DiagnosticSuccess = FALSE;
-        DbgPrint(
+        SVM_TRACE(
             "[SVM] Active processor count %lu exceeds supported limit %u; diagnostic skipped.\\n",
             activeProcessorCount,
             SVM_MAX_PROCESSORS
@@ -751,9 +752,9 @@ static VOID DiagnoseAllProcessors()
     g_SvmStatus.DiagnosticSuccess =
         (processorCount != 0 && successfulCount == processorCount);
 
-    DbgPrint("\n========== ALL CPU SVM DIAGNOSTIC ==========\n");
-    DbgPrint("[SVM] Processor Count: %lu\n", processorCount);
-    DbgPrint("[SVM] IPI Callback Count: %lu / %lu\n",
+    SVM_TRACE("\n========== ALL CPU SVM DIAGNOSTIC ==========\n");
+    SVM_TRACE("[SVM] Processor Count: %lu\n", processorCount);
+    SVM_TRACE("[SVM] IPI Callback Count: %lu / %lu\n",
         successfulCount, processorCount);
 
     for (ULONG i = 0; i < processorCount; ++i)
@@ -762,11 +763,11 @@ static VOID DiagnoseAllProcessors()
 
         if (!g_DiagnosticProcessorSeen[i])
         {
-            DbgPrint("[SVM] CPU index %lu callback NOT EXECUTED\n", i);
+            SVM_TRACE("[SVM] CPU index %lu callback NOT EXECUTED\n", i);
             continue;
         }
 
-        DbgPrint(
+        SVM_TRACE(
             "[SVM] CPU %lu Group %u Number %u | IPI CALLBACK YES | SVM %s | Rev %lu | ASID %lu | NPT %s | NRIPS %s\n",
             i,
             cpu->Group,
@@ -780,7 +781,7 @@ static VOID DiagnoseAllProcessors()
 
         if (cpu->MsrReadSuccess)
         {
-            DbgPrint(
+            SVM_TRACE(
                 "[SVM] EFER=0x%llX SVME=%s VM_CR=0x%llX SVMDIS=%s LOCK=%s\n",
                 cpu->Efer,
                 (cpu->Efer & (1ULL << 12)) ? "ENABLED" : "DISABLED",
@@ -795,7 +796,7 @@ static VOID DiagnoseAllProcessors()
         }
     }
 
-    DbgPrint("========== DIAGNOSTIC COMPLETE ==========\n");
+    SVM_TRACE("========== DIAGNOSTIC COMPLETE ==========\n");
 }
 
 // ============================================================
@@ -950,7 +951,7 @@ static NTSTATUS DispatchDeviceControl(
             if (allAffinityVerified)
                 result->Flags |= SVM_FLAG_CPU_AFFINITY_VERIFIED;
             if (allSvmStateSaved && allSvmAllowed)
-                DbgPrint("[SVM] All CPU original EFER states saved; SVM permission checks passed\\n");
+                SVM_TRACE("[SVM] All CPU original EFER states saved; SVM permission checks passed\\n");
             if (allAligned)
             {
                 result->Flags |= SVM_FLAG_VMCB_ALIGNED;
@@ -980,7 +981,7 @@ static VOID DriverUnload(PDRIVER_OBJECT DriverObject)
     UNREFERENCED_PARAMETER(DriverObject);
     PAGED_CODE();
 
-    DbgPrint("[SvmDriver] Unloading\n");
+    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "[SvmDriver] Unloading\n");
 
     KeWaitForSingleObject(
         &g_VmcbMutex,
@@ -1004,7 +1005,7 @@ static VOID DriverUnload(PDRIVER_OBJECT DriverObject)
         g_DeviceObject = nullptr;
     }
 
-    DbgPrint("[SvmDriver] Unloaded\n");
+    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "[SvmDriver] Unloaded\n");
 }
 
 // ============================================================
@@ -1064,6 +1065,6 @@ NTSTATUS DriverEntry(
 
     g_DeviceObject->Flags &= ~DO_DEVICE_INITIALIZING;
 
-    DbgPrint("[SvmDriver] Loaded\n");
+    DbgPrintEx(DPFLTR_IHVDRIVER_ID, DPFLTR_INFO_LEVEL, "[SvmDriver] Loaded; verbose diagnostics OFF\n");
     return STATUS_SUCCESS;
 }
