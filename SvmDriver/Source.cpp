@@ -247,11 +247,16 @@ static NTSTATUS ValidatePreparedGuestState(
         return STATUS_INVALID_PARAMETER;
 
     const SVM_VMCB_STATE_SAVE_AREA* state = &Context->Vmcb->StateSave;
-    const ULONG64 requiredCr0 = (1ULL << 0) | (1ULL << 31);
+    const ULONG64 requiredCr0 = (1ULL << 0) | (1ULL << 1) |
+        (1ULL << 4) | (1ULL << 5) | (1ULL << 16) | (1ULL << 18) | (1ULL << 31);
     const ULONG64 requiredCr4 = (1ULL << 5);
     const ULONG64 requiredEfer = (1ULL << 8) | (1ULL << 10) | (1ULL << 11);
+    const ULONG requiredIntercepts = SVM_VMCB_INTERCEPT_VMMCALL |
+        SVM_VMCB_INTERCEPT_HLT | SVM_VMCB_INTERCEPT_IOIO | SVM_VMCB_INTERCEPT_MSR;
 
     const BOOLEAN valid =
+        Context->GuestMemory.GuestPayloadVerified &&
+        (Context->Vmcb->Control.Intercept[3] & requiredIntercepts) == requiredIntercepts &&
         (state->Cr0 & requiredCr0) == requiredCr0 &&
         (state->Cr4 & requiredCr4) == requiredCr4 &&
         (state->Efer & requiredEfer) == requiredEfer &&
@@ -266,16 +271,26 @@ static NTSTATUS ValidatePreparedGuestState(
         state->Cpl == 0 &&
         state->Cs.Selector == 0x08 &&
         state->Cs.Attributes == 0xA09B &&
+        state->Cs.Base == 0 && state->Cs.Limit == 0xFFFFFFFF &&
         state->Ss.Selector == 0x10 &&
         state->Ss.Attributes == 0xC093 &&
+        state->Ss.Base == 0 && state->Ss.Limit == 0xFFFFFFFF &&
+        state->Ds.Selector == 0x10 && state->Ds.Attributes == 0xC093 &&
+        state->Es.Selector == 0x10 && state->Es.Attributes == 0xC093 &&
+        state->Fs.Selector == 0 && state->Fs.Attributes == 0xC093 && state->Fs.Base == 0 &&
+        state->Gs.Selector == 0 && state->Gs.Attributes == 0xC093 && state->Gs.Base == 0 &&
+        state->Gdtr.Selector == 0 && state->Gdtr.Attributes == 0 &&
         state->Gdtr.Base == SVM_GUEST_GDT_GVA &&
         state->Gdtr.Limit == 0x27 &&
         state->Tr.Selector == 0x18 &&
         state->Tr.Attributes == 0x008B &&
         state->Tr.Base == SVM_GUEST_TSS_GVA &&
         state->Tr.Limit == 0x67 &&
+        state->Idtr.Selector == 0 && state->Idtr.Attributes == 0 &&
         state->Idtr.Base == SVM_GUEST_IDT_GVA &&
-        state->Idtr.Limit == 0x0FFF;
+        state->Idtr.Limit == 0x0FFF &&
+        state->Ldtr.Selector == 0 && state->Ldtr.Attributes == 0 &&
+        state->Ldtr.Base == 0 && state->Ldtr.Limit == 0;
 
     if (!valid)
     {
@@ -292,7 +307,7 @@ static NTSTATUS ValidatePreparedGuestState(
         return STATUS_DATA_ERROR;
     }
 
-    SVM_DETAIL("[SVM][GUEST] Final VMCB template consistency PASS: CR3/RIP/RSP/CS/SS/GDTR/TR/IDTR; software-only, not VMRUN validation\n");
+    SVM_DETAIL("[SVM][GUEST] Final state PASS: CR0/CR3/CR4/EFER/RIP/RSP/segments/GDTR/TR/IDTR; payload+VMMCALL/HLT intercepts PASS; software-only, not VMRUN validation\n");
     return STATUS_SUCCESS;
 }
 
