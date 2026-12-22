@@ -141,6 +141,21 @@ code and stack through NPT, build valid segment/table state, and only then
 prepare a VMCB guest frame.
 
 
+## Guest State VMCB template
+
+The driver now populates a deliberately non-runnable long-mode Guest State
+template in each allocated VMCB. It uses the dedicated synthetic Guest CR3,
+Guest code GVA as RIP, Guest stack GVA as RSP, ring-0 flat CS/SS cache
+templates, and candidate CR0/CR4/EFER/RFLAGS values. The template is checked
+for basic consistency and logs the selected values.
+
+This is **not** a runnable Guest State. Dedicated guest GDT/IDT/TSS storage
+and valid GDTR/IDTR/TR state are not yet built; the code page remains a NOP/RET
+placeholder, and no host/guest transition or exception path exists. The
+template does not enable EFER.SVME, write VM_HSAVE_PA, connect NestedCr3,
+enable NestedPaging, or execute VMRUN. Do not interpret template PASS as
+hardware guest-entry validation.
+
 ## Guest memory and Guest CR3 preparation
 
 The driver now allocates per-processor backing pages for a dedicated guest page-table
