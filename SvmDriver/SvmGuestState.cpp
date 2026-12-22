@@ -19,10 +19,11 @@ static BOOLEAN SvmGuestIsCanonicalAddress(ULONG64 Address)
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS
 SvmGuestStateCaptureAndReport(
+    _In_ const PROCESSOR_NUMBER* TargetProcessor,
     _Out_ PSVM_GUEST_STATE_SNAPSHOT Snapshot
     )
 {
-    if (Snapshot == nullptr)
+    if (TargetProcessor == nullptr || Snapshot == nullptr)
         return STATUS_INVALID_PARAMETER;
 
     PAGED_CODE();
@@ -31,6 +32,21 @@ SvmGuestStateCaptureAndReport(
 #if !defined(_M_AMD64)
     return STATUS_NOT_SUPPORTED;
 #else
+    GROUP_AFFINITY targetAffinity = {};
+    GROUP_AFFINITY previousAffinity = {};
+    targetAffinity.Group = TargetProcessor->Group;
+    targetAffinity.Mask = ((KAFFINITY)1) << TargetProcessor->Number;
+    KeSetSystemGroupAffinityThread(&targetAffinity, &previousAffinity);
+
+    PROCESSOR_NUMBER currentProcessor = {};
+    KeGetCurrentProcessorNumberEx(&currentProcessor);
+    if (currentProcessor.Group != TargetProcessor->Group ||
+        currentProcessor.Number != TargetProcessor->Number)
+    {
+        KeRevertToUserGroupAffinityThread(&previousAffinity);
+        return STATUS_UNSUCCESSFUL;
+    }
+
     CONTEXT context = {};
     context.ContextFlags = CONTEXT_FULL;
     RtlCaptureContext(&context);
@@ -59,6 +75,7 @@ SvmGuestStateCaptureAndReport(
     Snapshot->LongModeActive = (Snapshot->Efer & (1ULL << 10)) != 0;
     Snapshot->CanonicalRip = SvmGuestIsCanonicalAddress(Snapshot->Rip);
     Snapshot->CanonicalRsp = SvmGuestIsCanonicalAddress(Snapshot->Rsp);
+    KeRevertToUserGroupAffinityThread(&previousAffinity);
 
     const BOOLEAN protectedMode = (Snapshot->Cr0 & 1) != 0;
     const BOOLEAN rflagsReservedBit = (Snapshot->Rflags & 2) != 0;
