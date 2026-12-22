@@ -116,8 +116,10 @@ SvmGuestMemoryBuildAndVerify(
     const ULONG64 ptGpa = GuestGpaBase + (3 * SVM_GUEST_PAGE_SIZE);
     ULONG64 codeResolvedGpa = 0;
     ULONG64 stackResolvedGpa = 0;
+    ULONG64 idtResolvedGpa = 0;
     ULONG64 codeLeaf = 0;
     ULONG64 stackLeaf = 0;
+    ULONG64 idtLeaf = 0;
 
     NTSTATUS status = SvmGuestAllocatePage(
         (PVOID*)&Context->Pml4, &Context->Pml4HostPa);
@@ -177,11 +179,15 @@ SvmGuestMemoryBuildAndVerify(
             &codeResolvedGpa, &codeLeaf) ||
         !SvmGuestResolveGva(Context, Context->GuestStackGva,
             &stackResolvedGpa, &stackLeaf) ||
+        !SvmGuestResolveGva(Context, Context->GuestIdtGva,
+            &idtResolvedGpa, &idtLeaf) ||
         (codeResolvedGpa & SVM_GUEST_ADDRESS_MASK) != Context->GuestCodeGpa ||
         (stackResolvedGpa & SVM_GUEST_ADDRESS_MASK) != Context->GuestStackGpa ||
+        (idtResolvedGpa & SVM_GUEST_ADDRESS_MASK) != Context->GuestIdtGpa ||
         (codeLeaf & (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX)) != 0 ||
         (stackLeaf & (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX)) !=
-            (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX))
+            (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX) ||
+        (idtLeaf & (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX)) != SVM_GUEST_PTE_NX)
     {
         status = STATUS_DATA_ERROR;
         goto Failure;
@@ -196,14 +202,18 @@ SvmGuestMemoryBuildAndVerify(
     DbgPrint("[SVM][GUESTMEM] Stack GVA=0x%llX -> GPA=0x%llX (RW+NX)\n",
         (unsigned long long)Context->GuestStackGva,
         (unsigned long long)stackResolvedGpa);
-    DbgPrint("[SVM][GUESTMEM] Host backing PAs: PML4=0x%llX PDPT=0x%llX PD=0x%llX PT=0x%llX Code=0x%llX Stack=0x%llX\n",
+    DbgPrint("[SVM][GUESTMEM] Host backing PAs: PML4=0x%llX PDPT=0x%llX PD=0x%llX PT=0x%llX Code=0x%llX Stack=0x%llX IDT=0x%llX\n",
         (unsigned long long)Context->Pml4HostPa.QuadPart,
         (unsigned long long)Context->PdptHostPa.QuadPart,
         (unsigned long long)Context->PdHostPa.QuadPart,
         (unsigned long long)Context->PtHostPa.QuadPart,
         (unsigned long long)Context->CodeHostPa.QuadPart,
-        (unsigned long long)Context->StackHostPa.QuadPart);
-    DbgPrint("[SVM][GUESTMEM] GPA values are synthetic; caller must connect these six pages to NPT. VMRUN remains disabled.\n");
+        (unsigned long long)Context->StackHostPa.QuadPart,
+        (unsigned long long)Context->IdtHostPa.QuadPart);
+    DbgPrint("[SVM][GUESTMEM] IDT GVA=0x%llX -> GPA=0x%llX (RO+NX) PASS\n",
+        (unsigned long long)Context->GuestIdtGva,
+        (unsigned long long)idtResolvedGpa);
+    DbgPrint("[SVM][GUESTMEM] GPA values are synthetic; caller must connect seven pages to NPT. VMRUN remains disabled.\n");
     return STATUS_SUCCESS;
 
 Failure:
