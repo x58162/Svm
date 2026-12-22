@@ -1,4 +1,5 @@
 #include "SvmGuestState.h"
+#include "SvmLog.h"
 #include <intrin.h>
 
 #pragma intrinsic(__readcr0)
@@ -89,29 +90,29 @@ SvmGuestStateCaptureAndReport(
         Snapshot->CanonicalRip &&
         Snapshot->CanonicalRsp;
 
-    DbgPrint("[SVM][GUEST] Current-CPU execution snapshot captured (diagnostic only)\n");
-    DbgPrint("[SVM][GUEST] CR0=0x%llX CR3=0x%llX CR4=0x%llX EFER=0x%llX CR2=0x%llX\n",
+    SVM_TRACE("[SVM][GUEST] Current-CPU execution snapshot captured (diagnostic only)\n");
+    SVM_TRACE("[SVM][GUEST] CR0=0x%llX CR3=0x%llX CR4=0x%llX EFER=0x%llX CR2=0x%llX\n",
         (unsigned long long)Snapshot->Cr0,
         (unsigned long long)Snapshot->Cr3,
         (unsigned long long)Snapshot->Cr4,
         (unsigned long long)Snapshot->Efer,
         (unsigned long long)Snapshot->Cr2);
-    DbgPrint("[SVM][GUEST] RIP=0x%llX RSP=0x%llX RAX=0x%llX RFLAGS=0x%llX\n",
+    SVM_TRACE("[SVM][GUEST] RIP=0x%llX RSP=0x%llX RAX=0x%llX RFLAGS=0x%llX\n",
         (unsigned long long)Snapshot->Rip,
         (unsigned long long)Snapshot->Rsp,
         (unsigned long long)Snapshot->Rax,
         (unsigned long long)Snapshot->Rflags);
-    DbgPrint("[SVM][GUEST] CS=%04X SS=%04X DS=%04X ES=%04X FS=%04X GS=%04X\n",
+    SVM_TRACE("[SVM][GUEST] CS=%04X SS=%04X DS=%04X ES=%04X FS=%04X GS=%04X\n",
         Snapshot->Cs, Snapshot->Ss, Snapshot->Ds,
         Snapshot->Es, Snapshot->Fs, Snapshot->Gs);
-    DbgPrint("[SVM][GUEST] LongMode=%s Paging=%s PAE=%s Canonical(RIP/RSP)=%s/%s BasicChecks=%s\n",
+    SVM_TRACE("[SVM][GUEST] LongMode=%s Paging=%s PAE=%s Canonical(RIP/RSP)=%s/%s BasicChecks=%s\n",
         Snapshot->LongModeActive ? "YES" : "NO",
         Snapshot->PagingEnabled ? "YES" : "NO",
         Snapshot->PaeEnabled ? "YES" : "NO",
         Snapshot->CanonicalRip ? "YES" : "NO",
         Snapshot->CanonicalRsp ? "YES" : "NO",
         Snapshot->BasicChecksPassed ? "PASS" : "FAIL");
-    DbgPrint("[SVM][GUEST] Snapshot is NOT copied into VMCB; segment descriptor caches, guest page tables, guest stack/code mappings and host/guest transition are not prepared. VMRUN remains disabled.\n");
+    SVM_TRACE("[SVM][GUEST] Snapshot is NOT copied into VMCB; segment descriptor caches, guest page tables, guest stack/code mappings and host/guest transition are not prepared. VMRUN remains disabled.\n");
 
     return Snapshot->BasicChecksPassed ? STATUS_SUCCESS : STATUS_INVALID_DEVICE_STATE;
 #endif
