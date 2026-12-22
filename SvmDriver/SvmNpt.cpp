@@ -172,7 +172,11 @@ SvmNptBuildAndVerify(
         (pml4e & SVM_NPT_PERMISSIONS) != SVM_NPT_PERMISSIONS ||
         (pdpte & SVM_NPT_PERMISSIONS) != SVM_NPT_PERMISSIONS ||
         (pde & SVM_NPT_PERMISSIONS) != SVM_NPT_PERMISSIONS ||
-        (pte & SVM_NPT_PERMISSIONS) != SVM_NPT_PERMISSIONS)
+        (pte & SVM_NPT_PERMISSIONS) != SVM_NPT_PERMISSIONS ||
+        (pml4e & SVM_NPT_NO_EXECUTE) != 0 ||
+        (pdpte & SVM_NPT_NO_EXECUTE) != 0 ||
+        (pde & SVM_NPT_NO_EXECUTE) != 0 ||
+        (pte & SVM_NPT_NO_EXECUTE) != 0)
     {
         status = STATUS_DATA_ERROR;
         goto Failure;
@@ -208,7 +212,7 @@ SvmNptBuildAndVerify(
         (unsigned long long)Context->PdptPhysicalAddress.QuadPart,
         (unsigned long long)Context->PdPhysicalAddress.QuadPart,
         (unsigned long long)Context->PtPhysicalAddress.QuadPart);
-    DbgPrint("[SVM][NPT] Leaf maps GPA page to backing HPA page=0x%llX; RWX verification PASS\n",
+    DbgPrint("[SVM][NPT] Leaf maps GPA page to backing HPA page=0x%llX; RW+USER and execute-allowed verification PASS\n",
         (unsigned long long)Context->BackingPagePhysicalAddress.QuadPart);
     DbgPrint("[SVM][NPT] Root is NOT connected to VMCB.NestedCr3; NPT is not active\n");
     return STATUS_SUCCESS;
