@@ -6,6 +6,7 @@
 #include "SvmNpt.h"
 #include "SvmGuestState.h"
 #include "SvmGuestMemory.h"
+#include "SvmGuestTables.h"
 
 #pragma intrinsic(__cpuid)
 #pragma intrinsic(__readmsr)
@@ -496,9 +497,18 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
 
-        // The template now contains the dedicated Guest CR3/RIP/RSP candidate.
-        // It must not be treated as a runnable guest until GDT/IDT/TSS,
-        // host transition and the hardware SVM lifecycle are implemented.
+        status = SvmGuestTablesBuildAndVerify(&context->GuestMemory, context->Vmcb);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] Guest GDT/TSS preparation failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+
+        // GDT and TSS are now structurally prepared and mapped through the
+        // existing code/stack pages. IDT and valid exception handlers remain
+        // outstanding; this context is still not VMRUN-ready.
 
         if ((((ULONG_PTR)context->Vmcb) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
             (((ULONG64)context->VmcbPhysicalAddress.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
