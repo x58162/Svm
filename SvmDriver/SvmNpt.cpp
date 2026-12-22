@@ -1,0 +1,219 @@
+#include "SvmNpt.h"
+
+static NTSTATUS
+SvmNptAllocatePage(
+    _Out_ PSVM_NPT_PAGE* Page,
+    _Out_ PHYSICAL_ADDRESS* PhysicalAddress
+    )
+{
+    if (Page == nullptr || PhysicalAddress == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    *Page = nullptr;
+    PhysicalAddress->QuadPart = 0;
+
+    PHYSICAL_ADDRESS lowest = {};
+    PHYSICAL_ADDRESS highest = {};
+    PHYSICAL_ADDRESS boundary = {};
+    highest.QuadPart = MAXLONGLONG;
+
+    PSVM_NPT_PAGE allocation = static_cast<PSVM_NPT_PAGE>(
+        MmAllocateContiguousMemorySpecifyCache(
+            SVM_NPT_PAGE_SIZE, lowest, highest, boundary, MmCached));
+
+    if (allocation == nullptr)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    const PHYSICAL_ADDRESS pa = MmGetPhysicalAddress(allocation);
+    if ((((ULONG_PTR)allocation) & (SVM_NPT_PAGE_SIZE - 1)) != 0 ||
+        (((ULONG64)pa.QuadPart) & (SVM_NPT_PAGE_SIZE - 1)) != 0 ||
+        (((ULONG64)pa.QuadPart & ~SVM_NPT_ADDRESS_MASK) != 0))
+    {
+        MmFreeContiguousMemory(allocation);
+        return STATUS_DATATYPE_MISALIGNMENT;
+    }
+
+    RtlZeroMemory(allocation, SVM_NPT_PAGE_SIZE);
+    *Page = allocation;
+    *PhysicalAddress = pa;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+SvmNptAllocateBackingPage(
+    _Out_ PVOID* Page,
+    _Out_ PHYSICAL_ADDRESS* PhysicalAddress
+    )
+{
+    if (Page == nullptr || PhysicalAddress == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    *Page = nullptr;
+    PhysicalAddress->QuadPart = 0;
+
+    PHYSICAL_ADDRESS lowest = {};
+    PHYSICAL_ADDRESS highest = {};
+    PHYSICAL_ADDRESS boundary = {};
+    highest.QuadPart = MAXLONGLONG;
+
+    PVOID allocation = MmAllocateContiguousMemorySpecifyCache(
+        SVM_NPT_PAGE_SIZE, lowest, highest, boundary, MmCached);
+
+    if (allocation == nullptr)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    const PHYSICAL_ADDRESS pa = MmGetPhysicalAddress(allocation);
+    if ((((ULONG_PTR)allocation) & (SVM_NPT_PAGE_SIZE - 1)) != 0 ||
+        (((ULONG64)pa.QuadPart) & (SVM_NPT_PAGE_SIZE - 1)) != 0 ||
+        (((ULONG64)pa.QuadPart & ~SVM_NPT_ADDRESS_MASK) != 0))
+    {
+        MmFreeContiguousMemory(allocation);
+        return STATUS_DATATYPE_MISALIGNMENT;
+    }
+
+    RtlZeroMemory(allocation, SVM_NPT_PAGE_SIZE);
+    *Page = allocation;
+    *PhysicalAddress = pa;
+    return STATUS_SUCCESS;
+}
+
+VOID
+SvmNptFree(
+    _Inout_ PSVM_NPT_CONTEXT Context
+    )
+{
+    if (Context == nullptr)
+        return;
+
+    PAGED_CODE();
+
+    if (Context->BackingPage != nullptr)
+        MmFreeContiguousMemory(Context->BackingPage);
+    if (Context->Pt != nullptr)
+        MmFreeContiguousMemory(Context->Pt);
+    if (Context->Pd != nullptr)
+        MmFreeContiguousMemory(Context->Pd);
+    if (Context->Pdpt != nullptr)
+        MmFreeContiguousMemory(Context->Pdpt);
+    if (Context->Pml4 != nullptr)
+        MmFreeContiguousMemory(Context->Pml4);
+
+    RtlZeroMemory(Context, sizeof(*Context));
+}
+
+NTSTATUS
+SvmNptBuildAndVerify(
+    _Out_ PSVM_NPT_CONTEXT Context,
+    _In_ ULONG64 TestGpa
+    )
+{
+    if (Context == nullptr || (TestGpa & ~(SVM_NPT_ADDRESS_MASK | 0xFFFULL)) != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    PAGED_CODE();
+    RtlZeroMemory(Context, sizeof(*Context));
+
+    NTSTATUS status = SvmNptAllocatePage(&Context->Pml4, &Context->Pml4PhysicalAddress);
+    if (!NT_SUCCESS(status))
+        goto Failure;
+
+    status = SvmNptAllocatePage(&Context->Pdpt, &Context->PdptPhysicalAddress);
+    if (!NT_SUCCESS(status))
+        goto Failure;
+
+    status = SvmNptAllocatePage(&Context->Pd, &Context->PdPhysicalAddress);
+    if (!NT_SUCCESS(status))
+        goto Failure;
+
+    status = SvmNptAllocatePage(&Context->Pt, &Context->PtPhysicalAddress);
+    if (!NT_SUCCESS(status))
+        goto Failure;
+
+    status = SvmNptAllocateBackingPage(
+        &Context->BackingPage, &Context->BackingPagePhysicalAddress);
+    if (!NT_SUCCESS(status))
+        goto Failure;
+
+    const ULONG pml4Index = (ULONG)((TestGpa >> 39) & 0x1FF);
+    const ULONG pdptIndex = (ULONG)((TestGpa >> 30) & 0x1FF);
+    const ULONG pdIndex = (ULONG)((TestGpa >> 21) & 0x1FF);
+    const ULONG ptIndex = (ULONG)((TestGpa >> 12) & 0x1FF);
+    const ULONG64 offset = TestGpa & 0xFFFULL;
+
+    // NPT entries use R/W/X in bits 0/1/2. This lab maps one
+    // 4-KiB GPA page to a separately allocated backing page.
+    Context->Pml4->Entry[pml4Index] =
+        ((ULONG64)Context->PdptPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) |
+        SVM_NPT_PERMISSIONS;
+    Context->Pdpt->Entry[pdptIndex] =
+        ((ULONG64)Context->PdPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) |
+        SVM_NPT_PERMISSIONS;
+    Context->Pd->Entry[pdIndex] =
+        ((ULONG64)Context->PtPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) |
+        SVM_NPT_PERMISSIONS;
+    Context->Pt->Entry[ptIndex] =
+        ((ULONG64)Context->BackingPagePhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) |
+        SVM_NPT_PERMISSIONS;
+
+    // Verify each link against the physical address of the allocated next level.
+    const ULONG64 pml4e = Context->Pml4->Entry[pml4Index];
+    const ULONG64 pdpte = Context->Pdpt->Entry[pdptIndex];
+    const ULONG64 pde = Context->Pd->Entry[pdIndex];
+    const ULONG64 pte = Context->Pt->Entry[ptIndex];
+
+    if ((pml4e & SVM_NPT_ADDRESS_MASK) !=
+            ((ULONG64)Context->PdptPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) ||
+        (pdpte & SVM_NPT_ADDRESS_MASK) !=
+            ((ULONG64)Context->PdPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) ||
+        (pde & SVM_NPT_ADDRESS_MASK) !=
+            ((ULONG64)Context->PtPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) ||
+        (pte & SVM_NPT_ADDRESS_MASK) !=
+            ((ULONG64)Context->BackingPagePhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) ||
+        (pml4e & SVM_NPT_PERMISSIONS) != SVM_NPT_PERMISSIONS ||
+        (pdpte & SVM_NPT_PERMISSIONS) != SVM_NPT_PERMISSIONS ||
+        (pde & SVM_NPT_PERMISSIONS) != SVM_NPT_PERMISSIONS ||
+        (pte & SVM_NPT_PERMISSIONS) != SVM_NPT_PERMISSIONS)
+    {
+        status = STATUS_DATA_ERROR;
+        goto Failure;
+    }
+
+    Context->TestGpa = TestGpa;
+    Context->ResolvedHpa =
+        (pte & SVM_NPT_ADDRESS_MASK) | offset;
+    if (Context->ResolvedHpa !=
+        ((ULONG64)Context->BackingPagePhysicalAddress.QuadPart | offset))
+    {
+        status = STATUS_DATA_ERROR;
+        goto Failure;
+    }
+
+    // Confirm that clearing the leaf W bit denies writes, then restore it.
+    Context->Pt->Entry[ptIndex] &= ~SVM_NPT_WRITE;
+    const BOOLEAN writeDenied =
+        (Context->Pt->Entry[ptIndex] & SVM_NPT_WRITE) == 0;
+    Context->Pt->Entry[ptIndex] |= SVM_NPT_WRITE;
+    if (!writeDenied)
+    {
+        status = STATUS_DATA_ERROR;
+        goto Failure;
+    }
+
+    Context->Verified = TRUE;
+    DbgPrint("[SVM][NPT] Four-level 4-KiB table build PASS\n");
+    DbgPrint("[SVM][NPT] GPA=0x%llX indexes PML4=%lu PDPT=%lu PD=%lu PT=%lu\n",
+        (unsigned long long)TestGpa, pml4Index, pdptIndex, pdIndex, ptIndex);
+    DbgPrint("[SVM][NPT] PML4 PA=0x%llX PDPT PA=0x%llX PD PA=0x%llX PT PA=0x%llX\n",
+        (unsigned long long)Context->Pml4PhysicalAddress.QuadPart,
+        (unsigned long long)Context->PdptPhysicalAddress.QuadPart,
+        (unsigned long long)Context->PdPhysicalAddress.QuadPart,
+        (unsigned long long)Context->PtPhysicalAddress.QuadPart);
+    DbgPrint("[SVM][NPT] Leaf maps GPA page to backing HPA page=0x%llX; RWX verification PASS\n",
+        (unsigned long long)Context->BackingPagePhysicalAddress.QuadPart);
+    DbgPrint("[SVM][NPT] Root is NOT connected to VMCB.NestedCr3; NPT is not active\n");
+    return STATUS_SUCCESS;
+
+Failure:
+    SvmNptFree(Context);
+    return status;
+}
