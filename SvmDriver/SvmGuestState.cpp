@@ -2,6 +2,7 @@
 #include "SvmLog.h"
 #include <intrin.h>
 
+#include <intrin.h>
 extern "C"
 NTSYSAPI
 VOID
