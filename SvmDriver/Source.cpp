@@ -4,6 +4,7 @@
 #include "..\\include\\SvmShared.h"
 #include "SvmVmcb.h"
 #include "SvmNpt.h"
+#include "SvmGuestState.h"
 
 #pragma intrinsic(__cpuid)
 #pragma intrinsic(__readmsr)
@@ -347,7 +348,22 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
 
-        SvmVmcbReportGuestState(context->Vmcb);
+        SVM_GUEST_STATE_SNAPSHOT guestSnapshot = {};
+        status = SvmGuestStateCaptureAndReport(
+            &context->ProcessorNumber,
+            &guestSnapshot
+        );
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] Guest-state diagnostic validation failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+
+        // The captured Windows execution context is diagnostic input only.
+        // It is intentionally not copied into VMCB.StateSave because the
+        // current NPT does not map a complete guest code/stack/page-table set.
 
         if ((((ULONG_PTR)context->Vmcb) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
             (((ULONG64)context->VmcbPhysicalAddress.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
