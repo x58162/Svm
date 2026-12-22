@@ -956,7 +956,8 @@ static NTSTATUS DispatchDeviceControl(
                 result->Flags |= SVM_FLAG_VMCB_VERIFIED;
             if (allAffinityVerified)
                 result->Flags |= SVM_FLAG_CPU_AFFINITY_VERIFIED;
-            // GET_STATUS may be polled repeatedly; do not log completion here.
+            if (allSvmStateSaved && allSvmAllowed)
+                SVM_DETAIL("[SVM] All CPU original EFER states saved; SVM permission checks passed\\n");
             if (allAligned)
             {
                 result->Flags |= SVM_FLAG_VMCB_ALIGNED;
