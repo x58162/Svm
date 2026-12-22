@@ -3,6 +3,7 @@
 
 #include "..\\include\\SvmShared.h"
 #include "SvmVmcb.h"
+#include "SvmNpt.h"
 
 #pragma intrinsic(__cpuid)
 #pragma intrinsic(__readmsr)
@@ -31,6 +32,7 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     BOOLEAN OriginalEferSaved;
     BOOLEAN OriginalVmHsavePaSaved;
     BOOLEAN SvmAllowed;
+    SVM_NPT_CONTEXT Npt;
 } SVM_PROCESSOR_CONTEXT, *PSVM_PROCESSOR_CONTEXT;
 
 static SVM_PROCESSOR_CONTEXT g_ProcessorContexts[SVM_MAX_PROCESSORS] = {};
@@ -45,6 +47,7 @@ static VOID FreeProcessorContexts()
     for (ULONG i = 0; i < SVM_MAX_PROCESSORS; ++i)
     {
         PSVM_PROCESSOR_CONTEXT context = &g_ProcessorContexts[i];
+        SvmNptFree(&context->Npt);
         if (context->Hsave != nullptr)
         {
             SvmHsaveFree(context->Hsave);
@@ -330,6 +333,15 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         if (!NT_SUCCESS(status))
         {
             DbgPrint("[SVM] VMCB preparation check failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+
+        status = SvmNptBuildAndVerify(&context->Npt, SVM_NPT_TEST_GPA);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] NPT build/verification failed for CPU index %lu: 0x%08X\\n",
                 i, status);
             FreeProcessorContexts();
             return status;
