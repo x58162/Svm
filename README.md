@@ -149,9 +149,10 @@ Guest code GVA as RIP, Guest stack GVA as RSP, ring-0 flat CS/SS cache
 templates, and candidate CR0/CR4/EFER/RFLAGS values. The template is checked
 for basic consistency and logs the selected values.
 
-This is **not** a runnable Guest State. Dedicated guest GDT/IDT/TSS storage
-and valid GDTR/IDTR/TR state are not yet built; the code page remains a NOP/RET
-placeholder, and no host/guest transition or exception path exists. The
+This is **not** a runnable Guest State. At the point this template is populated,
+GDT/TSS/IDT construction has not yet run. Later preparation stages build those
+tables and minimal CPL0 exception stubs, but no host/guest transition or hardware
+exception-delivery path has been tested. The
 template does not enable EFER.SVME, write VM_HSAVE_PA, connect NestedCr3,
 enable NestedPaging, or execute VMRUN. Do not interpret template PASS as
 hardware guest-entry validation.
@@ -159,19 +160,19 @@ hardware guest-entry validation.
 ## Guest memory and Guest CR3 preparation
 
 The driver now allocates per-processor backing pages for a dedicated guest page-table
-model, plus separate code and stack pages. It builds PML4/PDPT/PD/PT entries with
+model, plus separate code, stack, and IDT pages. It builds PML4/PDPT/PD/PT entries with
 a read-only executable code mapping and a writable, non-executable stack mapping.
 A software walk validates the two GVA-to-synthetic-GPA translations and records
 the host physical addresses of the backing pages.
 
-The driver now performs a software four-level NPT walk for each of the six
+The driver now performs a software four-level NPT walk for each of the seven
 installed Guest GPA mappings. Each resolved HPA page and effective permission
 set is compared with the expected host backing page. This is table validation
 only; nested paging is not activated in hardware.
 
 The driver now builds the NPT branch around each processor's Guest GPA region
-and installs six leaf mappings: Guest PML4, PDPT, PD, PT, code, and stack GPA
-pages to their corresponding host physical backing pages. `SvmNptMapPage`
+and installs seven leaf mappings: Guest PML4, PDPT, PD, PT, code, stack, and
+IDT GPA pages to their corresponding host physical backing pages. `SvmNptMapPage`
 validates that each mapping belongs to the one 2-MiB region represented by the
 current NPT branch and verifies the installed leaf address and permission bits.
 
@@ -186,7 +187,7 @@ placeholders and no runnable guest frame or complete guest transition exists.
 ## Guest GDT and TSS preparation (non-runnable stage)
 
 - Added `SvmGuestTables.h/.cpp` to build a five-entry Guest GDT: null, ring-0
-  long-mode code, ring-0 data, and a two-slot 64-bit available TSS descriptor.
+  long-mode code, ring-0 data, and a two-slot 64-bit busy TSS descriptor.
 - The GDT is placed in the unused tail of the existing read-only Guest code page.
   The 64-bit TSS is placed in the unused tail of the existing writable/NX Guest
   stack page, so both remain covered by the existing Guest page-table and NPT
@@ -195,3 +196,22 @@ placeholders and no runnable guest frame or complete guest transition exists.
   the top of the current Guest stack; no IST handlers or I/O bitmap are installed.
 - IDTR remains unset. This stage does not provide interrupt/exception handlers,
   does not enable EFER.SVME, does not program VM_HSAVE_PA, and never executes VMRUN.
+
+
+## Guest IDT and exception-stub preparation (non-runnable stage)
+
+- Added `SvmGuestIdt.h/.cpp` and a dedicated, page-aligned 4-KiB Guest IDT
+  backing page at Guest GVA `0x402000`. The IDT contains 256 16-byte
+  interrupt-gate descriptors (selector `0x08`, IST 0, attributes `0x8E`).
+- Added a corresponding Guest PTE and NPT GPA-to-HPA mapping. The IDT page is
+  read-only and NX; the existing code page contains the small executable stubs.
+- Each vector has a stub that normalizes the CPU error-code/no-error-code stack
+  shape, then branches to a shared CPL0 epilogue that removes the two synthetic
+  words and executes IRETQ. The VMCB IDTR base and limit are populated and
+  checked.
+- These are minimal structural demonstration stubs only: they do not save
+  general-purpose registers, dispatch exception semantics, support privilege
+  transitions, or implement a production interrupt controller. No exception or
+  interrupt has been delivered to this code in hardware.
+- EFER.SVME remains disabled, VM_HSAVE_PA is not programmed, NestedPaging is
+  not activated, and VMRUN is not executed.

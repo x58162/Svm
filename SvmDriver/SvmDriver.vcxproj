@@ -158,6 +158,7 @@
     <ClCompile Include="SvmGuestState.cpp" />
     <ClCompile Include="SvmGuestMemory.cpp" />
     <ClCompile Include="SvmGuestTables.cpp" />
+    <ClCompile Include="SvmGuestIdt.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="SvmVmcb.h" />
@@ -165,6 +166,7 @@
     <ClInclude Include="SvmGuestState.h" />
     <ClInclude Include="SvmGuestMemory.h" />
     <ClInclude Include="SvmGuestTables.h" />
+    <ClInclude Include="SvmGuestIdt.h" />
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
