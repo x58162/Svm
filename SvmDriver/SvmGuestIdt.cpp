@@ -1,4 +1,5 @@
 #include "SvmGuestIdt.h"
+#include "SvmLog.h"
 
 static BOOLEAN
 SvmGuestVectorHasErrorCode(_In_ ULONG Vector)
@@ -211,14 +212,14 @@ SvmGuestIdtBuildAndVerify(
         return STATUS_DATA_ERROR;
     }
 
-    DbgPrint("[SVM][IDT] 256 x 16-byte interrupt gates built: GVA=0x%llX limit=0x%X selector=0x08 attr=0x8E PASS\n",
+    SVM_TRACE("[SVM][IDT] 256 x 16-byte interrupt gates built: GVA=0x%llX limit=0x%X selector=0x08 attr=0x8E PASS\n",
         (unsigned long long)GuestMemory->GuestIdtGva,
         Vmcb->StateSave.Idtr.Limit);
-    DbgPrint("[SVM][IDT] Vector stubs: first=0x%llX last=0x%llX common=0x%llX bytes=0x%X PASS\n",
+    SVM_TRACE("[SVM][IDT] Vector stubs: first=0x%llX last=0x%llX common=0x%llX bytes=0x%X PASS\n",
         (unsigned long long)firstHandler,
         (unsigned long long)lastHandler,
         (unsigned long long)(GuestMemory->GuestCodeGva + commonHandlerOffset),
         (ULONG)(cursor - (ULONG)SVM_GUEST_EXCEPTION_STUB_BASE));
-    DbgPrint("[SVM][IDT] CPL0-only minimal IRETQ stub; no hardware delivery test; VMRUN prohibited\n");
+    SVM_TRACE("[SVM][IDT] CPL0-only minimal IRETQ stub; no hardware delivery test; VMRUN prohibited\n");
     return STATUS_SUCCESS;
 }
