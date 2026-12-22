@@ -140,8 +140,9 @@ SvmNptBuildAndVerify(
     if (!NT_SUCCESS(status))
         goto Failure;
 
-    // NPT entries use R/W/X in bits 0/1/2. This lab maps one
-    // 4-KiB GPA page to a separately allocated backing page.
+    // NPT entries use Present, R/W, and U/S in bits 0/1/2.
+    // Execute permission is allowed when the NX bit (63) is clear.
+    // This lab maps one 4-KiB GPA page to a separate backing page.
     Context->Pml4->Entry[pml4Index] =
         ((ULONG64)Context->PdptPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) |
         SVM_NPT_PERMISSIONS;
