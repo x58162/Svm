@@ -108,6 +108,11 @@ SvmGuestMemoryBuildAndVerify(
     if (GuestGpaBase > (SVM_GUEST_ADDRESS_MASK - (5 * SVM_GUEST_PAGE_SIZE)))
         return STATUS_INTEGER_OVERFLOW;
 
+    const ULONG64 pml4Gpa = GuestGpaBase;
+    const ULONG64 pdptGpa = GuestGpaBase + SVM_GUEST_PAGE_SIZE;
+    const ULONG64 pdGpa = GuestGpaBase + (2 * SVM_GUEST_PAGE_SIZE);
+    const ULONG64 ptGpa = GuestGpaBase + (3 * SVM_GUEST_PAGE_SIZE);
+
     NTSTATUS status = SvmGuestAllocatePage(
         (PVOID*)&Context->Pml4, &Context->Pml4HostPa);
     if (!NT_SUCCESS(status)) goto Failure;
@@ -129,10 +134,6 @@ SvmGuestMemoryBuildAndVerify(
 
     // Synthetic GPA layout: PML4, PDPT, PD, PT, code, stack.
     // These are guest-physical addresses, not the host PAs returned by MmGetPhysicalAddress.
-    const ULONG64 pml4Gpa = GuestGpaBase;
-    const ULONG64 pdptGpa = GuestGpaBase + SVM_GUEST_PAGE_SIZE;
-    const ULONG64 pdGpa = GuestGpaBase + (2 * SVM_GUEST_PAGE_SIZE);
-    const ULONG64 ptGpa = GuestGpaBase + (3 * SVM_GUEST_PAGE_SIZE);
     Context->GuestCodeGpa = GuestGpaBase + (4 * SVM_GUEST_PAGE_SIZE);
     Context->GuestStackGpa = GuestGpaBase + (5 * SVM_GUEST_PAGE_SIZE);
 
