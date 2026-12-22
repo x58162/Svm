@@ -192,7 +192,7 @@ SvmGuestMemoryBuildAndVerify(
         (unsigned long long)Context->PtHostPa.QuadPart,
         (unsigned long long)Context->CodeHostPa.QuadPart,
         (unsigned long long)Context->StackHostPa.QuadPart);
-    DbgPrint("[SVM][GUESTMEM] GPA values are synthetic; these six pages are NOT yet covered by the active NPT map. VMRUN remains disabled.\n");
+    DbgPrint("[SVM][GUESTMEM] GPA values are synthetic; caller must connect these six pages to NPT. VMRUN remains disabled.\n");
     return STATUS_SUCCESS;
 
 Failure:
