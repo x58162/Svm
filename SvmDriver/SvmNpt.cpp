@@ -123,6 +123,66 @@ SvmNptMapPage(
     return STATUS_SUCCESS;
 }
 
+
+NTSTATUS
+SvmNptResolveGpa(
+    _In_ const SVM_NPT_CONTEXT* Context,
+    _In_ ULONG64 GuestPhysicalAddress,
+    _Out_ PULONG64 HostPhysicalAddress,
+    _Out_opt_ PULONG64 EffectiveFlags
+    )
+{
+    if (Context == nullptr || !Context->Verified ||
+        Context->Pml4 == nullptr || Context->Pdpt == nullptr ||
+        Context->Pd == nullptr || Context->Pt == nullptr ||
+        HostPhysicalAddress == nullptr ||
+        (GuestPhysicalAddress & ~(SVM_NPT_ADDRESS_MASK | 0xFFFULL)) != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    const ULONG pml4Index = (ULONG)((GuestPhysicalAddress >> 39) & 0x1FF);
+    const ULONG pdptIndex = (ULONG)((GuestPhysicalAddress >> 30) & 0x1FF);
+    const ULONG pdIndex = (ULONG)((GuestPhysicalAddress >> 21) & 0x1FF);
+    const ULONG ptIndex = (ULONG)((GuestPhysicalAddress >> 12) & 0x1FF);
+    const ULONG64 offset = GuestPhysicalAddress & 0xFFFULL;
+
+    const ULONG64 pml4e = Context->Pml4->Entry[pml4Index];
+    const ULONG64 pdpte = Context->Pdpt->Entry[pdptIndex];
+    const ULONG64 pde = Context->Pd->Entry[pdIndex];
+    const ULONG64 pte = Context->Pt->Entry[ptIndex];
+
+    if ((pml4e & SVM_NPT_PRESENT) == 0 ||
+        (pdpte & SVM_NPT_PRESENT) == 0 ||
+        (pde & SVM_NPT_PRESENT) == 0 ||
+        (pte & SVM_NPT_PRESENT) == 0)
+        return STATUS_NOT_FOUND;
+
+    if ((pml4e & SVM_NPT_ADDRESS_MASK) !=
+            ((ULONG64)Context->PdptPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) ||
+        (pdpte & SVM_NPT_ADDRESS_MASK) !=
+            ((ULONG64)Context->PdPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) ||
+        (pde & SVM_NPT_ADDRESS_MASK) !=
+            ((ULONG64)Context->PtPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK))
+        return STATUS_NOT_SUPPORTED;
+
+    *HostPhysicalAddress = (pte & SVM_NPT_ADDRESS_MASK) | offset;
+
+    if (EffectiveFlags != nullptr)
+    {
+        ULONG64 flags = SVM_NPT_PRESENT;
+        if ((pml4e & SVM_NPT_WRITE) && (pdpte & SVM_NPT_WRITE) &&
+            (pde & SVM_NPT_WRITE) && (pte & SVM_NPT_WRITE))
+            flags |= SVM_NPT_WRITE;
+        if ((pml4e & SVM_NPT_USER) && (pdpte & SVM_NPT_USER) &&
+            (pde & SVM_NPT_USER) && (pte & SVM_NPT_USER))
+            flags |= SVM_NPT_USER;
+        if ((pml4e | pdpte | pde | pte) & SVM_NPT_NO_EXECUTE)
+            flags |= SVM_NPT_NO_EXECUTE;
+        *EffectiveFlags = flags;
+    }
+
+    return STATUS_SUCCESS;
+}
+
 VOID
 SvmNptFree(
     _Inout_ PSVM_NPT_CONTEXT Context

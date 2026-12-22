@@ -53,6 +53,15 @@ SvmNptMapPage(
     _In_ ULONG64 EntryFlags
     );
 
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmNptResolveGpa(
+    _In_ const SVM_NPT_CONTEXT* Context,
+    _In_ ULONG64 GuestPhysicalAddress,
+    _Out_ PULONG64 HostPhysicalAddress,
+    _Out_opt_ PULONG64 EffectiveFlags
+    );
+
 VOID
 SvmNptFree(
     _Inout_ PSVM_NPT_CONTEXT Context
