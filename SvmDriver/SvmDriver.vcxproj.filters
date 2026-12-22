@@ -33,12 +33,18 @@
     <ClCompile Include="SvmNpt.cpp">
       <Filter>Source Files</Filter>
     </ClCompile>
+    <ClCompile Include="SvmGuestState.cpp">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="SvmVmcb.h">
       <Filter>Header Files</Filter>
     </ClInclude>
     <ClInclude Include="SvmNpt.h">
+      <Filter>Header Files</Filter>
+    </ClInclude>
+    <ClInclude Include="SvmGuestState.h">
       <Filter>Header Files</Filter>
     </ClInclude>
   </ItemGroup>
