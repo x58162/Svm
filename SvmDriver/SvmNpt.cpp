@@ -77,6 +77,52 @@ SvmNptAllocateBackingPage(
     return STATUS_SUCCESS;
 }
 
+
+NTSTATUS
+SvmNptMapPage(
+    _Inout_ PSVM_NPT_CONTEXT Context,
+    _In_ ULONG64 GuestPhysicalAddress,
+    _In_ PHYSICAL_ADDRESS HostPhysicalAddress,
+    _In_ ULONG64 EntryFlags
+    )
+{
+    if (Context == nullptr || !Context->Verified ||
+        (GuestPhysicalAddress & (SVM_NPT_PAGE_SIZE - 1)) != 0 ||
+        (HostPhysicalAddress.QuadPart & (SVM_NPT_PAGE_SIZE - 1)) != 0 ||
+        (((ULONG64)HostPhysicalAddress.QuadPart & ~SVM_NPT_ADDRESS_MASK) != 0) ||
+        (EntryFlags & ~(SVM_NPT_PERMISSIONS | SVM_NPT_NO_EXECUTE)) != 0 ||
+        (EntryFlags & SVM_NPT_PRESENT) == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    const ULONG rootPml4 = (ULONG)((Context->TestGpa >> 39) & 0x1FF);
+    const ULONG rootPdpt = (ULONG)((Context->TestGpa >> 30) & 0x1FF);
+    const ULONG rootPd = (ULONG)((Context->TestGpa >> 21) & 0x1FF);
+    const ULONG pml4 = (ULONG)((GuestPhysicalAddress >> 39) & 0x1FF);
+    const ULONG pdpt = (ULONG)((GuestPhysicalAddress >> 30) & 0x1FF);
+    const ULONG pd = (ULONG)((GuestPhysicalAddress >> 21) & 0x1FF);
+    const ULONG pt = (ULONG)((GuestPhysicalAddress >> 12) & 0x1FF);
+
+    if (pml4 != rootPml4 || pdpt != rootPdpt || pd != rootPd)
+        return STATUS_NOT_SUPPORTED;
+
+    Context->Pt->Entry[pt] =
+        ((ULONG64)HostPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) |
+        EntryFlags;
+
+    const ULONG64 entry = Context->Pt->Entry[pt];
+    if ((entry & SVM_NPT_ADDRESS_MASK) !=
+            ((ULONG64)HostPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) ||
+        (entry & (SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER | SVM_NPT_NO_EXECUTE)) !=
+            (EntryFlags & (SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER | SVM_NPT_NO_EXECUTE)))
+        return STATUS_DATA_ERROR;
+
+    DbgPrint("[SVM][NPT] GPA page 0x%llX -> HPA page 0x%llX flags=0x%llX PASS\\n",
+        (unsigned long long)GuestPhysicalAddress,
+        (unsigned long long)HostPhysicalAddress.QuadPart,
+        (unsigned long long)EntryFlags);
+    return STATUS_SUCCESS;
+}
+
 VOID
 SvmNptFree(
     _Inout_ PSVM_NPT_CONTEXT Context

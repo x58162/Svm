@@ -142,9 +142,9 @@ SvmGuestMemoryBuildAndVerify(
     Context->GuestStackGpa = GuestGpaBase + (5 * SVM_GUEST_PAGE_SIZE);
 
     UNREFERENCED_PARAMETER(pml4Gpa);
-    Context->Pml4->Entry[0] = pdptGpa | SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE;
-    Context->Pdpt->Entry[0] = pdGpa | SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE;
-    Context->Pd->Entry[2] = ptGpa | SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE;
+    Context->Pml4->Entry[0] = pdptGpa | SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_USER;
+    Context->Pdpt->Entry[0] = pdGpa | SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_USER;
+    Context->Pd->Entry[2] = ptGpa | SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_USER;
 
     // Guest code is read-only/executable; guest stack is read-write/NX.
     Context->Pt->Entry[0] =
@@ -192,7 +192,7 @@ SvmGuestMemoryBuildAndVerify(
         (unsigned long long)Context->PtHostPa.QuadPart,
         (unsigned long long)Context->CodeHostPa.QuadPart,
         (unsigned long long)Context->StackHostPa.QuadPart);
-    DbgPrint("[SVM][GUESTMEM] GPA values are synthetic; these six pages are NOT yet covered by the active NPT map. VMRUN remains disabled.\n");
+    DbgPrint("[SVM][GUESTMEM] GPA values are synthetic; caller must connect these six pages to NPT. VMRUN remains disabled.\n");
     return STATUS_SUCCESS;
 
 Failure:

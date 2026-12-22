@@ -342,15 +342,6 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
 
-        status = SvmNptBuildAndVerify(&context->Npt, SVM_NPT_TEST_GPA);
-        if (!NT_SUCCESS(status))
-        {
-            DbgPrint("[SVM] NPT build/verification failed for CPU index %lu: 0x%08X\\n",
-                i, status);
-            FreeProcessorContexts();
-            return status;
-        }
-
         SVM_GUEST_STATE_SNAPSHOT guestSnapshot = {};
         status = SvmGuestStateCaptureAndReport(
             &context->ProcessorNumber,
@@ -365,8 +356,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         }
 
         // The captured Windows execution context is diagnostic input only.
-        // It is intentionally not copied into VMCB.StateSave because the
-        // current NPT does not map a complete guest code/stack/page-table set.
+        // It is not a valid guest frame and is never copied into VMCB.StateSave.
 
         status = SvmGuestMemoryBuildAndVerify(
             &context->GuestMemory,
@@ -380,9 +370,54 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
 
-        // GuestMemory.GuestCr3 is a synthetic GPA for the guest page-table
-        // model. The current NPT does not map this guest GPA range, so it is
-        // deliberately NOT copied into VMCB.StateSave.CR3.
+        // Build the NPT branch for this Guest GPA region and map every
+        // guest page-table/code/stack page to its actual host backing PA.
+        status = SvmNptBuildAndVerify(&context->Npt, context->GuestMemory.GuestCr3);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] NPT build/verification failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+
+        const ULONG64 guestPageFlags = SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER;
+        status = SvmNptMapPage(&context->Npt, context->GuestMemory.GuestCr3,
+            context->GuestMemory.Pml4HostPa, guestPageFlags);
+        if (NT_SUCCESS(status))
+            status = SvmNptMapPage(&context->Npt,
+                context->GuestMemory.GuestCr3 + SVM_GUEST_PAGE_SIZE,
+                context->GuestMemory.PdptHostPa, guestPageFlags);
+        if (NT_SUCCESS(status))
+            status = SvmNptMapPage(&context->Npt,
+                context->GuestMemory.GuestCr3 + (2 * SVM_GUEST_PAGE_SIZE),
+                context->GuestMemory.PdHostPa, guestPageFlags);
+        if (NT_SUCCESS(status))
+            status = SvmNptMapPage(&context->Npt,
+                context->GuestMemory.GuestCr3 + (3 * SVM_GUEST_PAGE_SIZE),
+                context->GuestMemory.PtHostPa, guestPageFlags);
+        if (NT_SUCCESS(status))
+            status = SvmNptMapPage(&context->Npt,
+                context->GuestMemory.GuestCodeGpa,
+                context->GuestMemory.CodeHostPa,
+                SVM_NPT_PRESENT | SVM_NPT_USER);
+        if (NT_SUCCESS(status))
+            status = SvmNptMapPage(&context->Npt,
+                context->GuestMemory.GuestStackGpa & SVM_GUEST_ADDRESS_MASK,
+                context->GuestMemory.StackHostPa,
+                SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] Guest GPA-to-HPA NPT mapping failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+        DbgPrint("[SVM][NPT] Guest page-table, code and stack GPA-to-HPA mappings PASS for CPU index %lu\\n", i);
+
+        // GuestMemory.GuestCr3 is a synthetic GPA backed by the six pages
+        // mapped above. It remains model/preparation data and is deliberately
+        // NOT copied into VMCB.StateSave.CR3; no runnable guest frame exists.
 
         if ((((ULONG_PTR)context->Vmcb) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
             (((ULONG64)context->VmcbPhysicalAddress.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||

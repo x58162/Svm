@@ -45,6 +45,14 @@ SvmNptBuildAndVerify(
     );
 
 _IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmNptMapPage(
+    _Inout_ PSVM_NPT_CONTEXT Context,
+    _In_ ULONG64 GuestPhysicalAddress,
+    _In_ PHYSICAL_ADDRESS HostPhysicalAddress,
+    _In_ ULONG64 EntryFlags
+    );
+
 VOID
 SvmNptFree(
     _Inout_ PSVM_NPT_CONTEXT Context

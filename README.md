@@ -149,8 +149,15 @@ a read-only executable code mapping and a writable, non-executable stack mapping
 A software walk validates the two GVA-to-synthetic-GPA translations and records
 the host physical addresses of the backing pages.
 
-**Important boundary:** Guest CR3 in this stage is a synthetic GPA assigned to
-the guest PML4 page. The allocated host pages are not yet mapped by the current
-NPT, so this CR3 is diagnostic/model data only and is not copied to VMCB.StateSave.
-The code bytes are placeholders and are not executed. No VMRUN, EFER.SVME enable,
-VM_HSAVE_PA write, or hardware nested paging activation is performed.
+The driver now builds the NPT branch around each processor's Guest GPA region
+and installs six leaf mappings: Guest PML4, PDPT, PD, PT, code, and stack GPA
+pages to their corresponding host physical backing pages. `SvmNptMapPage`
+validates that each mapping belongs to the one 2-MiB region represented by the
+current NPT branch and verifies the installed leaf address and permission bits.
+
+**Important boundary:** this is a validated GPA-to-HPA mapping preparation step,
+not an active hardware NPT context. The NPT root is not written to
+`VMCB.Control.NestedCr3`, nested paging is not enabled in `NestedControl`,
+EFER.SVME and VM_HSAVE_PA are not changed, and VMRUN is not executed. Guest CR3
+remains model data and is not copied to `VMCB.StateSave`; the code bytes are
+placeholders and no runnable guest frame or complete guest transition exists.
