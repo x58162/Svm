@@ -15,6 +15,10 @@
 #define SVM_GUEST_STACK_GVA       0x0000000000401000ULL
 #define SVM_GUEST_IDT_GVA         0x0000000000402000ULL
 
+// Guest smoke-test payload: MOV EAX, signature; VMMCALL; HLT; short self-loop.
+#define SVM_GUEST_TEST_SIGNATURE  0x314D5653UL /* "SVM1" */
+#define SVM_GUEST_TEST_PAYLOAD_SIZE 11
+
 typedef struct DECLSPEC_ALIGN(0x1000) _SVM_GUEST_PAGE_TABLE
 {
     ULONG64 Entry[SVM_GUEST_PAGE_ENTRIES];
@@ -48,6 +52,7 @@ typedef struct _SVM_GUEST_MEMORY_CONTEXT
     ULONG64 GuestStackGpa;
     ULONG64 GuestIdtGva;
     ULONG64 GuestIdtGpa;
+    BOOLEAN GuestPayloadVerified;
     BOOLEAN Verified;
 } SVM_GUEST_MEMORY_CONTEXT, *PSVM_GUEST_MEMORY_CONTEXT;
 
