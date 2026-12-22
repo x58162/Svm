@@ -181,3 +181,17 @@ not an active hardware NPT context. The NPT root is not written to
 EFER.SVME and VM_HSAVE_PA are not changed, and VMRUN is not executed. Guest CR3
 remains model data and is not copied to `VMCB.StateSave`; the code bytes are
 placeholders and no runnable guest frame or complete guest transition exists.
+
+
+## Guest GDT and TSS preparation (non-runnable stage)
+
+- Added `SvmGuestTables.h/.cpp` to build a five-entry Guest GDT: null, ring-0
+  long-mode code, ring-0 data, and a two-slot 64-bit available TSS descriptor.
+- The GDT is placed in the unused tail of the existing read-only Guest code page.
+  The 64-bit TSS is placed in the unused tail of the existing writable/NX Guest
+  stack page, so both remain covered by the existing Guest page-table and NPT
+  mappings without allocating additional pages.
+- VMCB GDTR and TR cache fields are populated and checked. TSS.RSP0 points to
+  the top of the current Guest stack; no IST handlers or I/O bitmap are installed.
+- IDTR remains unset. This stage does not provide interrupt/exception handlers,
+  does not enable EFER.SVME, does not program VM_HSAVE_PA, and never executes VMRUN.
