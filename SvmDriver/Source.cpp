@@ -224,6 +224,73 @@ SvmNptVerifyGuestMapping(
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN SvmIsCanonicalGuestAddress(_In_ ULONG64 Address)
+{
+    const ULONG64 upper = Address >> 48;
+    const BOOLEAN sign = ((Address >> 47) & 1) != 0;
+    return sign ? (upper == 0xFFFF) : (upper == 0);
+}
+
+// Final software-only consistency gate after Guest Memory, GDT/TSS and IDT
+// have all been built. This is intentionally not an AMD VMRUN-validity claim.
+static NTSTATUS ValidatePreparedGuestState(
+    _In_ const SVM_PROCESSOR_CONTEXT* Context
+    )
+{
+    if (Context == nullptr || Context->Vmcb == nullptr ||
+        !Context->GuestMemory.Verified || !Context->Npt.Verified)
+        return STATUS_INVALID_PARAMETER;
+
+    const SVM_VMCB_STATE_SAVE_AREA* state = &Context->Vmcb->StateSave;
+    const ULONG64 requiredCr0 = (1ULL << 0) | (1ULL << 31);
+    const ULONG64 requiredCr4 = (1ULL << 5);
+    const ULONG64 requiredEfer = (1ULL << 8) | (1ULL << 10) | (1ULL << 11);
+
+    const BOOLEAN valid =
+        (state->Cr0 & requiredCr0) == requiredCr0 &&
+        (state->Cr4 & requiredCr4) == requiredCr4 &&
+        (state->Efer & requiredEfer) == requiredEfer &&
+        (state->Efer & (1ULL << 12)) == 0 &&
+        (state->Cr3 & (SVM_GUEST_PAGE_SIZE - 1)) == 0 &&
+        state->Cr3 == Context->GuestMemory.GuestCr3 &&
+        SvmIsCanonicalGuestAddress(state->Rip) &&
+        SvmIsCanonicalGuestAddress(state->Rsp) &&
+        state->Rip == Context->GuestMemory.GuestCodeGva &&
+        state->Rsp == Context->GuestMemory.GuestStackGva &&
+        (state->Rflags & 0x2) != 0 &&
+        state->Cpl == 0 &&
+        state->Cs.Selector == 0x08 &&
+        state->Cs.Attributes == 0xA09B &&
+        state->Ss.Selector == 0x10 &&
+        state->Ss.Attributes == 0xC093 &&
+        state->Gdtr.Base == SVM_GUEST_GDT_GVA &&
+        state->Gdtr.Limit == 0x27 &&
+        state->Tr.Selector == 0x18 &&
+        state->Tr.Attributes == 0x008B &&
+        state->Tr.Base == SVM_GUEST_TSS_GVA &&
+        state->Tr.Limit == 0x67 &&
+        state->Idtr.Base == SVM_GUEST_IDT_GVA &&
+        state->Idtr.Limit == 0x0FFF;
+
+    if (!valid)
+    {
+        DbgPrint("[SVM][GUEST] Final prepared-state consistency check FAILED: CR0=0x%llX CR3=0x%llX CR4=0x%llX EFER=0x%llX RIP=0x%llX RSP=0x%llX GDTR=0x%llX/%X TR=0x%llX/%X IDTR=0x%llX/%X\\n",
+            (unsigned long long)state->Cr0,
+            (unsigned long long)state->Cr3,
+            (unsigned long long)state->Cr4,
+            (unsigned long long)state->Efer,
+            (unsigned long long)state->Rip,
+            (unsigned long long)state->Rsp,
+            (unsigned long long)state->Gdtr.Base, state->Gdtr.Limit,
+            (unsigned long long)state->Tr.Base, state->Tr.Limit,
+            (unsigned long long)state->Idtr.Base, state->Idtr.Limit);
+        return STATUS_DATA_ERROR;
+    }
+
+    DbgPrint("[SVM][GUEST] Final VMCB template consistency PASS: CR3/RIP/RSP/CS/SS/GDTR/TR/IDTR; software-only, not VMRUN validation\\n");
+    return STATUS_SUCCESS;
+}
+
 static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
 {
     if (processorCount == 0 || processorCount > SVM_MAX_PROCESSORS)
@@ -526,8 +593,17 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
 
-        // GDT, TSS and IDT structures plus minimal CPL0 exception stubs are
-        // prepared. This remains a structural lab stage, not VMRUN-ready.
+        // Validate the assembled VMCB Guest State only after all descriptor
+        // tables and guest mappings have been populated. This is a software
+        // consistency gate; hardware entry prerequisites remain unconfigured.
+        status = ValidatePreparedGuestState(context);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] Final Guest State consistency check failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
 
         if ((((ULONG_PTR)context->Vmcb) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
             (((ULONG64)context->VmcbPhysicalAddress.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
