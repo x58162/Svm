@@ -120,3 +120,22 @@ not enabled in `NestedControl`, EFER.SVME and VM_HSAVE_PA are not changed,
 and VMRUN is not executed. The test GPA is a lab value; this table is not an
 active translation context for Windows or another running process. It is not
 a complete host/guest memory map.
+
+
+## Guest-state diagnostic capture
+
+The driver now includes `SvmGuestState.h/.cpp`. During per-processor
+preparation it pins the current thread to the target logical processor and
+captures a diagnostic execution snapshot using `RtlCaptureContext` and the
+CR0/CR2/CR3/CR4, EFER, and RFLAGS intrinsics. It reports RIP/RSP/RAX and the
+current segment selectors, then checks protected mode, paging, PAE, EFER.LMA,
+the mandatory RFLAGS bit, and 48-bit canonical RIP/RSP.
+
+This is deliberately **not** a runnable guest-state initializer. The captured
+RIP/RSP and CR3 belong to the currently running Windows kernel context. They
+are not copied into `VMCB.StateSave`, because the current one-page test NPT
+does not map the corresponding guest code, stack, page tables, or segment
+descriptor state. No host state is repurposed as guest state, and VMRUN remains
+disabled. The next stage must create a dedicated guest address space, map its
+code and stack through NPT, build valid segment/table state, and only then
+prepare a VMCB guest frame.
