@@ -171,8 +171,8 @@ set is compared with the expected host backing page. This is table validation
 only; nested paging is not activated in hardware.
 
 The driver now builds the NPT branch around each processor's Guest GPA region
-and installs six leaf mappings: Guest PML4, PDPT, PD, PT, code, and stack GPA
-pages to their corresponding host physical backing pages. `SvmNptMapPage`
+and installs seven leaf mappings: Guest PML4, PDPT, PD, PT, code, stack, and
+IDT GPA pages to their corresponding host physical backing pages. `SvmNptMapPage`
 validates that each mapping belongs to the one 2-MiB region represented by the
 current NPT branch and verifies the installed leaf address and permission bits.
 
