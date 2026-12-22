@@ -27,7 +27,7 @@ SvmGuestWriteTssDescriptor(
     const ULONG64 low =
         ((ULONG64)(Limit & 0xFFFF)) |
         ((Base & 0xFFFFFFULL) << 16) |
-        (0x89ULL << 40) | // Present, DPL0, system, available 64-bit TSS
+        (0x8BULL << 40) | // Present, DPL0, system, busy 64-bit TSS
         ((ULONG64)((Limit >> 16) & 0x0F) << 48) |
         (((Base >> 24) & 0xFFULL) << 56);
 
@@ -79,7 +79,7 @@ SvmGuestTablesBuildAndVerify(
     Vmcb->StateSave.Gdtr.Base = SVM_GUEST_GDT_GVA;
 
     Vmcb->StateSave.Tr.Selector = 0x18;
-    Vmcb->StateSave.Tr.Attributes = 0x0089;
+    Vmcb->StateSave.Tr.Attributes = 0x008B;
     Vmcb->StateSave.Tr.Limit = sizeof(SVM_GUEST_TSS64) - 1;
     Vmcb->StateSave.Tr.Base = SVM_GUEST_TSS_GVA;
 
@@ -88,14 +88,14 @@ SvmGuestTablesBuildAndVerify(
         (gdt[1] & (1ULL << 53)) != 0 && // L bit in code descriptor
         ((gdt[1] >> 40) & 0xFF) == 0x9B &&
         ((gdt[2] >> 40) & 0xFF) == 0x93 &&
-        ((gdt[3] >> 40) & 0xFF) == 0x89 &&
+        ((gdt[3] >> 40) & 0xFF) == 0x8B &&
         gdt[4] == 0 &&
         tss->Rsp0 == SVM_GUEST_STACK_GVA + SVM_GUEST_PAGE_SIZE &&
         tss->IoMapBase == sizeof(SVM_GUEST_TSS64) &&
         Vmcb->StateSave.Gdtr.Base == SVM_GUEST_GDT_GVA &&
         Vmcb->StateSave.Gdtr.Limit == 39 &&
         Vmcb->StateSave.Tr.Selector == 0x18 &&
-        Vmcb->StateSave.Tr.Attributes == 0x0089 &&
+        Vmcb->StateSave.Tr.Attributes == 0x008B &&
         Vmcb->StateSave.Tr.Base == SVM_GUEST_TSS_GVA &&
         Vmcb->StateSave.Tr.Limit == 0x67;
 
