@@ -98,3 +98,25 @@ SELF-TEST PASSED
 The sample intentionally models only 4-KiB leaf mappings. Large-page entries,
 hardware TLB invalidation, VMCB.NestedControl/NestedCr3 programming, and
 processor lifecycle are not implemented here.
+
+
+## Driver-side NPT page-table preparation
+
+The x64 WDM driver now contains `SvmDriver/SvmNpt.h` and
+`SvmDriver/SvmNpt.cpp`. During the existing per-processor preparation path,
+it allocates four physically contiguous, 4-KiB-aligned paging-structure pages
+(PML4, PDPT, PD, PT) plus one 4-KiB backing page. It writes one 4-KiB leaf
+mapping for the test GPA `0x12345000`, validates every table link and physical
+address, and checks the leaf write-permission bit.
+
+The NPT pages are owned by each processor context and released by the existing
+context cleanup path. The driver project and filter files include the new
+source/header so Visual Studio compiles them as part of `SvmDriver`.
+
+**Safety/status boundary:** this is real kernel allocation and construction of
+an NPT-shaped four-level table, but it is still a preparation/verification
+stage. The root is not written to `VMCB.Control.NestedCr3`, nested paging is
+not enabled in `NestedControl`, EFER.SVME and VM_HSAVE_PA are not changed,
+and VMRUN is not executed. The test GPA is a lab value; this table is not an
+active translation context for Windows or another running process. It is not
+a complete host/guest memory map.
