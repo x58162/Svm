@@ -1,11 +1,7 @@
 #include "SvmGuestState.h"
-<<<<<<< HEAD
-=======
 #include "SvmLog.h"
 #include <intrin.h>
->>>>>>> e6ca569a904415a223dfd4a5883a70f2480d2477
 
-#include <intrin.h>
 extern "C"
 NTSYSAPI
 VOID
