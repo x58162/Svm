@@ -127,6 +127,8 @@ SvmGuestIdtBuildAndVerify(
         return STATUS_BUFFER_OVERFLOW;
 
     ULONG validCount = 0;
+    ULONG validStubCount = 0;
+    ULONG verifyCursor = (ULONG)SVM_GUEST_EXCEPTION_STUB_BASE;
     for (ULONG vector = 0; vector < SVM_GUEST_IDT_ENTRY_COUNT; ++vector)
     {
         const SVM_GUEST_IDT_GATE64* gate = &idt[vector];
@@ -134,16 +136,62 @@ SvmGuestIdtBuildAndVerify(
             (ULONG64)gate->OffsetLow |
             ((ULONG64)gate->OffsetMiddle << 16) |
             ((ULONG64)gate->OffsetHigh << 32);
-        const BOOLEAN valid =
+
+        BOOLEAN gateValid =
             gate->Selector == 0x08 &&
             gate->Ist == 0 &&
             gate->Attributes == 0x8E &&
             gate->Reserved == 0 &&
-            target >= GuestMemory->GuestCodeGva + SVM_GUEST_EXCEPTION_STUB_BASE &&
-            target < GuestMemory->GuestCodeGva + commonHandlerOffset;
-        if (valid)
+            target == GuestMemory->GuestCodeGva + verifyCursor;
+
+        if (gateValid)
             ++validCount;
+
+        if (!SvmGuestVectorHasErrorCode(vector))
+        {
+            if (code[verifyCursor] != 0x6A || code[verifyCursor + 1] != 0x00)
+                continue;
+            verifyCursor += 2;
+        }
+
+        if (vector < 0x80)
+        {
+            if (code[verifyCursor] != 0x6A ||
+                code[verifyCursor + 1] != (UCHAR)vector)
+                continue;
+            verifyCursor += 2;
+        }
+        else
+        {
+            ULONG32 immediate = 0;
+            if (code[verifyCursor] != 0x68)
+                continue;
+            RtlCopyMemory(&immediate, code + verifyCursor + 1, sizeof(immediate));
+            if (immediate != vector)
+                continue;
+            verifyCursor += 5;
+        }
+
+        if (code[verifyCursor] != 0xE9)
+            continue;
+
+        LONG32 displacement = 0;
+        RtlCopyMemory(&displacement, code + verifyCursor + 1, sizeof(displacement));
+        const LONG64 branchTarget =
+            (LONG64)verifyCursor + 5 + (LONG64)displacement;
+        if (branchTarget != commonHandlerOffset)
+            continue;
+
+        ++validStubCount;
+        verifyCursor += 5;
     }
+
+    const UCHAR expectedEpilogue[] = {
+        0x48, 0x83, 0xC4, 0x10, 0x48, 0xCF
+    };
+    const BOOLEAN epilogueValid =
+        RtlCompareMemory(code + commonHandlerOffset,
+            expectedEpilogue, sizeof(expectedEpilogue)) == sizeof(expectedEpilogue);
 
     Vmcb->StateSave.Idtr.Selector = 0;
     Vmcb->StateSave.Idtr.Attributes = 0;
@@ -151,6 +199,8 @@ SvmGuestIdtBuildAndVerify(
     Vmcb->StateSave.Idtr.Base = GuestMemory->GuestIdtGva;
 
     if (validCount != SVM_GUEST_IDT_ENTRY_COUNT ||
+        validStubCount != SVM_GUEST_IDT_ENTRY_COUNT ||
+        !epilogueValid ||
         Vmcb->StateSave.Idtr.Base != SVM_GUEST_IDT_GVA ||
         Vmcb->StateSave.Idtr.Limit != SVM_GUEST_IDT_LIMIT ||
         commonHandlerOffset + sizeof(epilogue) > SVM_GUEST_PAGE_SIZE)
