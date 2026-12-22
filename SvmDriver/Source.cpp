@@ -487,7 +487,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             FreeProcessorContexts();
             return status;
         }
-        DbgPrint("[SVM][NPT] Six Guest GPA-to-HPA mappings plus IDT page and four-level walks PASS for CPU index %lu\\n", i);
+        DbgPrint("[SVM][NPT] Seven Guest GPA-to-HPA mappings and four-level walks PASS for CPU index %lu\\n", i);
 
         // GuestMemory.GuestCr3 is a synthetic GPA backed by the seven mapped pages
         // above. It remains model/preparation data and is deliberately
