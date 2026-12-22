@@ -7,6 +7,7 @@
 #include "SvmGuestState.h"
 #include "SvmGuestMemory.h"
 #include "SvmGuestTables.h"
+#include "SvmGuestIdt.h"
 
 #pragma intrinsic(__cpuid)
 #pragma intrinsic(__readmsr)
@@ -404,7 +405,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         }
 
         // Build the NPT branch for this Guest GPA region and map every
-        // guest page-table/code/stack page to its actual host backing PA.
+        // guest page-table/code/stack/IDT page to its actual host backing PA.
         status = SvmNptBuildAndVerify(&context->Npt, context->GuestMemory.GuestCr3);
         if (!NT_SUCCESS(status))
         {
@@ -439,6 +440,11 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
                 context->GuestMemory.GuestStackGpa & SVM_GUEST_ADDRESS_MASK,
                 context->GuestMemory.StackHostPa,
                 SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
+        if (NT_SUCCESS(status))
+            status = SvmNptMapPage(&context->Npt,
+                context->GuestMemory.GuestIdtGpa,
+                context->GuestMemory.IdtHostPa,
+                SVM_NPT_PRESENT | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
         if (!NT_SUCCESS(status))
         {
             DbgPrint("[SVM] Guest GPA-to-HPA NPT mapping failed for CPU index %lu: 0x%08X\\n",
@@ -469,6 +475,11 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
                 context->GuestMemory.GuestStackGpa & SVM_GUEST_ADDRESS_MASK,
                 context->GuestMemory.StackHostPa,
                 SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
+        if (NT_SUCCESS(status))
+            status = SvmNptVerifyGuestMapping(&context->Npt,
+                context->GuestMemory.GuestIdtGpa,
+                context->GuestMemory.IdtHostPa,
+                SVM_NPT_PRESENT | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
         if (!NT_SUCCESS(status))
         {
             DbgPrint("[SVM] Guest NPT walk verification failed for CPU index %lu: 0x%08X\\n",
@@ -476,7 +487,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             FreeProcessorContexts();
             return status;
         }
-        DbgPrint("[SVM][NPT] Six Guest GPA-to-HPA mappings and four-level walks PASS for CPU index %lu\\n", i);
+        DbgPrint("[SVM][NPT] Six Guest GPA-to-HPA mappings plus IDT page and four-level walks PASS for CPU index %lu\\n", i);
 
         // GuestMemory.GuestCr3 is a synthetic GPA backed by the six pages
         // mapped above. It remains model/preparation data and is deliberately
@@ -506,9 +517,17 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
 
-        // GDT and TSS are now structurally prepared and mapped through the
-        // existing code/stack pages. IDT and valid exception handlers remain
-        // outstanding; this context is still not VMRUN-ready.
+        status = SvmGuestIdtBuildAndVerify(&context->GuestMemory, context->Vmcb);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] Guest IDT preparation failed for CPU index %lu: 0x%08X\\n",
+                i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+
+        // GDT, TSS and IDT structures plus minimal CPL0 exception stubs are
+        // prepared. This remains a structural lab stage, not VMRUN-ready.
 
         if ((((ULONG_PTR)context->Vmcb) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
             (((ULONG64)context->VmcbPhysicalAddress.QuadPart) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
