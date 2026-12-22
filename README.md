@@ -149,9 +149,10 @@ Guest code GVA as RIP, Guest stack GVA as RSP, ring-0 flat CS/SS cache
 templates, and candidate CR0/CR4/EFER/RFLAGS values. The template is checked
 for basic consistency and logs the selected values.
 
-This is **not** a runnable Guest State. Dedicated guest GDT/IDT/TSS storage
-and valid GDTR/IDTR/TR state are not yet built; the code page remains a NOP/RET
-placeholder, and no host/guest transition or exception path exists. The
+This is **not** a runnable Guest State. At the point this template is populated,
+GDT/TSS/IDT construction has not yet run. Later preparation stages build those
+tables and minimal CPL0 exception stubs, but no host/guest transition or hardware
+exception-delivery path has been tested. The
 template does not enable EFER.SVME, write VM_HSAVE_PA, connect NestedCr3,
 enable NestedPaging, or execute VMRUN. Do not interpret template PASS as
 hardware guest-entry validation.
@@ -159,7 +160,7 @@ hardware guest-entry validation.
 ## Guest memory and Guest CR3 preparation
 
 The driver now allocates per-processor backing pages for a dedicated guest page-table
-model, plus separate code and stack pages. It builds PML4/PDPT/PD/PT entries with
+model, plus separate code, stack, and IDT pages. It builds PML4/PDPT/PD/PT entries with
 a read-only executable code mapping and a writable, non-executable stack mapping.
 A software walk validates the two GVA-to-synthetic-GPA translations and records
 the host physical addresses of the backing pages.
