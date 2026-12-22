@@ -61,3 +61,40 @@ git log -1 --oneline
 ```
 
 A successful pull updates the local Git working tree; it does not automatically rebuild the driver or console application. Rebuild the x64 configurations after syncing.
+
+## Offline NPT translation lab
+
+The `NptLab/NptLab.cpp` file is a standalone C++17 console program that
+models a four-level, 4-KiB NPT walk using synthetic physical addresses.
+
+It demonstrates:
+- extracting the PML4, PDPT, PD, and PT indexes from a GPA;
+- walking four page-table levels to obtain a synthetic HPA;
+- changing a leaf entry so the same GPA resolves to a different synthetic HPA;
+- rejecting a write when the leaf entry is not writable.
+
+This is deliberately an offline teaching model. It does not allocate or access
+physical pages, modify a live NPT, enable EFER.SVME, set VM_HSAVE_PA, execute
+VMRUN, or act as a hypervisor.
+
+### Build the NPT model
+
+From a Visual Studio Developer Command Prompt:
+
+```bat
+cl /std:c++17 /EHsc /W4 NptLab\NptLab.cpp /Fe:NptLab.exe
+NptLab.exe
+```
+
+Expected key output:
+
+```text
+Initial mapping: HPA=0xa000
+Model remap: HPA=0xb000
+Write-permission test: FAULT (write access denied by NPT entry)
+SELF-TEST PASSED
+```
+
+The sample intentionally models only 4-KiB leaf mappings. Large-page entries,
+hardware TLB invalidation, VMCB.NestedControl/NestedCr3 programming, and
+processor lifecycle are not implemented here.
