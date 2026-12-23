@@ -818,7 +818,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     }
     if (!NT_SUCCESS(status))
     {
-        DbgPrint("[SVM][VMRUN] Pre-entry validation failed: 0x%08X\\n", status);
+        DbgPrint("[SVM][VMRUN] Pre-entry validation failed: 0x%08X\n", status);
         return status;
     }
 
@@ -863,7 +863,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         (originalEfer & (1ULL << 12)) != 0)
     {
         KeRevertToUserGroupAffinityThread(&previousAffinity);
-        DbgPrint("[SVM][VMRUN] Refusing entry: VM_CR.SVMDIS=%u EFER.SVME=%u (existing SVM owner may be active)\\n",
+        DbgPrint("[SVM][VMRUN] Refusing entry: VM_CR.SVMDIS=%u EFER.SVME=%u (existing SVM owner may be active)\n",
             (ULONG)((vmCr >> 4) & 1),
             (ULONG)((originalEfer >> 12) & 1));
         return STATUS_DEVICE_BUSY;
@@ -941,14 +941,14 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 
     if (!NT_SUCCESS(entryException))
     {
-        DbgPrint("[SVM][VMRUN] Entry/exit raised exception: 0x%08X\\n", entryException);
+        DbgPrint("[SVM][VMRUN] Entry/exit raised exception: 0x%08X\n", entryException);
         return entryException;
     }
     if (!NT_SUCCESS(status))
         return status;
     if (restoredEfer != originalEfer || restoredHsavePa != originalHsavePa)
     {
-        DbgPrint("[SVM][VMRUN] Host MSR restore mismatch: EFER 0x%llX/0x%llX HSAVE 0x%llX/0x%llX\\n",
+        DbgPrint("[SVM][VMRUN] Host MSR restore mismatch: EFER 0x%llX/0x%llX HSAVE 0x%llX/0x%llX\n",
             (unsigned long long)restoredEfer,
             (unsigned long long)originalEfer,
             (unsigned long long)restoredHsavePa,
@@ -962,7 +962,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return status;
 
     context->VmrunPassed = TRUE;
-    SVM_EVENT("[SVM][VMRUN] PASS CPU G%u:N%u Exit=VMMCALL GuestRAX=0x%08X NextRIP=0x%llX; Host EFER/VM_HSAVE_PA restored\\n",
+    SVM_EVENT("[SVM][VMRUN] PASS CPU G%u:N%u Exit=VMMCALL GuestRAX=0x%08X NextRIP=0x%llX; Host EFER/VM_HSAVE_PA restored\n",
         context->ProcessorNumber.Group,
         context->ProcessorNumber.Number,
         SVM_GUEST_VMMCALL_SIGNATURE,
