@@ -8,13 +8,13 @@
 
 // InterceptMisc1 is Control.Intercept[3] (offset 0x00C).
 // InterceptMisc2 is Control.Intercept[4] (offset 0x010).
-#define SVM_VMCB_INTERCEPT_VMMCALL_MISC1 (1u << 1)
-#define SVM_VMCB_INTERCEPT_INTR_MISC2    (1u << 0)
-#define SVM_VMCB_INTERCEPT_NMI_MISC2     (1u << 1)
-#define SVM_VMCB_INTERCEPT_HLT_MISC2     (1u << 24)
+#define SVM_VMCB_INTERCEPT_INTR_MISC1    (1u << 0)
+#define SVM_VMCB_INTERCEPT_NMI_MISC1     (1u << 1)
+#define SVM_VMCB_INTERCEPT_HLT_MISC1     (1u << 24)
+#define SVM_VMCB_INTERCEPT_IOIO_MISC1    (1u << 27)
+#define SVM_VMCB_INTERCEPT_MSR_MISC1     (1u << 28)
+#define SVM_VMCB_INTERCEPT_VMMCALL_MISC2 (1u << 1)
 #define SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS 0xFFFFFFFFu
-#define SVM_VMCB_INTERCEPT_IOIO_MISC2    (1u << 27)
-#define SVM_VMCB_INTERCEPT_MSR_MISC2     (1u << 28)
 
 // AMD SVM architectural VMEXIT codes used by the isolated smoke test.
 #define SVM_EXIT_HLT                0x0000000000000078ULL
@@ -42,8 +42,8 @@ C_ASSERT(sizeof(SVM_VMCB_SEGMENT) == 0x10);
 
 typedef struct _SVM_VMCB_CONTROL_AREA
 {
-    ULONG Intercept[6];                 // 0x000 - 0x017
-    UCHAR Reserved018[0x24];            // 0x018 - 0x03B
+    ULONG Intercept[7];                 // 0x000 - 0x01B
+    UCHAR Reserved01C[0x20];            // 0x01C - 0x03B
     USHORT PauseFilterThreshold;        // 0x03C
     USHORT PauseFilterCount;            // 0x03E
 
