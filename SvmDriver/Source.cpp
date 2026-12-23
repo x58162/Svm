@@ -929,12 +929,33 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         entryException = GetExceptionCode();
     }
 
-    // VMRUN returns to the host on every handled VMEXIT. Restore the original
-    // per-CPU MSRs before lowering IRQL or allowing the thread to migrate.
+    // VMRUN returns to the host on every handled VMEXIT. Restore each MSR
+    // independently so a fault restoring one does not skip the other. Always
+    // lower IRQL and restore the caller's affinity before reporting a failure.
+    NTSTATUS restoreException = STATUS_SUCCESS;
     if (eferWritten)
-        __writemsr(0xC0000080, originalEfer);
+    {
+        __try
+        {
+            __writemsr(0xC0000080, originalEfer);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            restoreException = GetExceptionCode();
+        }
+    }
     if (hsaveWritten)
-        __writemsr(0xC0010117, originalHsavePa);
+    {
+        __try
+        {
+            __writemsr(0xC0010117, originalHsavePa);
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            if (NT_SUCCESS(restoreException))
+                restoreException = GetExceptionCode();
+        }
+    }
     KeMemoryBarrier();
     KeLowerIrql(oldIrql);
 
@@ -955,6 +976,11 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     context->VmrunExecuted = (hsaveWritten && eferWritten && NT_SUCCESS(entryException));
     context->VmrunPassed = FALSE;
 
+    if (!NT_SUCCESS(restoreException))
+    {
+        DbgPrint("[SVM][VMRUN] Host MSR restore raised exception: 0x%08X\\n", restoreException);
+        return restoreException;
+    }
     if (!NT_SUCCESS(entryException))
     {
         DbgPrint("[SVM][VMRUN] Entry/exit raised exception: 0x%08X\n", entryException);
