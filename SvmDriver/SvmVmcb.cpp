@@ -246,12 +246,11 @@ SvmVmcbPrepareGuestStateTemplate(
     state->Ds = state->Ss;
     state->Es = state->Ss;
 
-    // FS/GS are flat with zero bases for this isolated template.
-    state->Fs.Selector = 0;
-    state->Fs.Attributes = 0xC093;
-    state->Fs.Limit = 0xFFFFFFFF;
-    state->Fs.Base = 0;
-    state->Gs = state->Fs;
+    // FS/GS are intentionally null in this minimal CPL0 Guest.
+    // A null selector must not be paired with a fabricated present data
+    // segment cache; keep the complete hidden-cache image zeroed.
+    RtlZeroMemory(&state->Fs, sizeof(state->Fs));
+    RtlZeroMemory(&state->Gs, sizeof(state->Gs));
 
     // Descriptor-table and task-register state is intentionally unusable
     // until dedicated guest GDT/IDT/TSS pages and descriptors are built.
