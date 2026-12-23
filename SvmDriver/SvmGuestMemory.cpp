@@ -167,7 +167,7 @@ SvmGuestMemoryBuildAndVerify(
 
     // A deterministic, non-privileged smoke-test payload. VMMCALL is configured
     // to cause a VMEXIT; HLT is a secondary intercepted exit if control reaches it.
-    // The payload is only staged and verified here. This code is NOT executed.
+    // The payload is staged and verified here; execution is opt-in through the dedicated smoke-test IOCTL.
     static const UCHAR guestTestPayload[SVM_GUEST_TEST_PAYLOAD_SIZE] = {
         0xB8, 0x53, 0x56, 0x4D, 0x31, // mov eax, 0x314D5653 ("SVM1")
         0x0F, 0x01, 0xD9,             // vmmcall
@@ -227,7 +227,7 @@ SvmGuestMemoryBuildAndVerify(
     SVM_DETAIL("[SVM][GUESTMEM] IDT GVA=0x%llX -> GPA=0x%llX (RO+NX) PASS\n",
         (unsigned long long)Context->GuestIdtGva,
         (unsigned long long)idtResolvedGpa);
-    SVM_DETAIL("[SVM][GUESTMEM] GPA values are synthetic; caller must connect seven pages to NPT. VMRUN remains disabled.\n");
+    SVM_DETAIL("[SVM][GUESTMEM] GPA values are synthetic; seven pages are connected through NPT before the opt-in VMRUN smoke test.\n");
     return STATUS_SUCCESS;
 
 Failure:
