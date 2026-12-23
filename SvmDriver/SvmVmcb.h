@@ -9,7 +9,10 @@
 // InterceptMisc1 is Control.Intercept[3] (offset 0x00C).
 // InterceptMisc2 is Control.Intercept[4] (offset 0x010).
 #define SVM_VMCB_INTERCEPT_VMMCALL_MISC1 (1u << 1)
+#define SVM_VMCB_INTERCEPT_INTR_MISC2    (1u << 0)
+#define SVM_VMCB_INTERCEPT_NMI_MISC2     (1u << 1)
 #define SVM_VMCB_INTERCEPT_HLT_MISC2     (1u << 24)
+#define SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS 0xFFFFFFFFu
 #define SVM_VMCB_INTERCEPT_IOIO_MISC2    (1u << 27)
 #define SVM_VMCB_INTERCEPT_MSR_MISC2     (1u << 28)
 
