@@ -277,8 +277,10 @@ static NTSTATUS ValidatePreparedGuestState(
         state->Ss.Base == 0 && state->Ss.Limit == 0xFFFFFFFF &&
         state->Ds.Selector == 0x10 && state->Ds.Attributes == 0xC093 &&
         state->Es.Selector == 0x10 && state->Es.Attributes == 0xC093 &&
-        state->Fs.Selector == 0 && state->Fs.Attributes == 0xC093 && state->Fs.Base == 0 &&
-        state->Gs.Selector == 0 && state->Gs.Attributes == 0xC093 && state->Gs.Base == 0 &&
+        state->Fs.Selector == 0 && state->Fs.Attributes == 0 &&
+        state->Fs.Limit == 0 && state->Fs.Base == 0 &&
+        state->Gs.Selector == 0 && state->Gs.Attributes == 0 &&
+        state->Gs.Limit == 0 && state->Gs.Base == 0 &&
         state->Gdtr.Selector == 0 && state->Gdtr.Attributes == 0 &&
         state->Gdtr.Base == SVM_GUEST_GDT_GVA &&
         state->Gdtr.Limit == 0x27 &&
