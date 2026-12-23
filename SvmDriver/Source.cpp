@@ -907,7 +907,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     NTSTATUS entryException = STATUS_SUCCESS;
     KIRQL oldIrql = PASSIVE_LEVEL;
 
-    DbgPrint("[SVM][VMRUN] Pre-entry checks passed; requesting single-CPU VMRUN on G%u:N%u\\n",
+    DbgPrint("[SVM][VMRUN] Pre-entry checks passed; requesting single-CPU VMRUN on G%u:N%u\n",
         context->ProcessorNumber.Group, context->ProcessorNumber.Number);
 
     // At HIGH_LEVEL the pinned thread cannot be interrupted by ordinary
