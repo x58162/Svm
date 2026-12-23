@@ -1,6 +1,7 @@
 #include <Windows.h>
 #include <cstdio>
 #include <iostream>
+#include <cstring>
 #include "..\\include\\SvmShared.h"
 
 static void PrintStatus(const SVM_STATUS& status)
@@ -24,6 +25,10 @@ static void PrintStatus(const SVM_STATUS& status)
         (status.Flags & SVM_FLAG_HSAVE_ALLOCATED) ? "YES" : "NO");
     printf("HSAVE Aligned      : %s\n",
         (status.Flags & SVM_FLAG_HSAVE_ALIGNED) ? "YES" : "NO");
+    printf("VMRUN Executed     : %s\n",
+        (status.Flags & SVM_FLAG_VMRUN_EXECUTED) ? "YES" : "NO");
+    printf("VMRUN Passed       : %s\n",
+        (status.Flags & SVM_FLAG_VMRUN_PASSED) ? "YES" : "NO");
     printf("VMCB Size          : 0x%lX\n", status.VmcbSize);
     printf("VMCB Alignment     : 0x%lX\n", status.VmcbAlignment);
 
@@ -110,7 +115,7 @@ int main(int argc, char** argv)
     const bool requestVmrun = (argc == 2 && strcmp(argv[1], "--vmrun") == 0);
     if (argc > 2 || (argc == 2 && !requestVmrun))
     {
-        printf("Usage: SvmCommunicator.exe [--vmrun]\\n");
+        printf("Usage: SvmCommunicator.exe [--vmrun]\n");
         return 2;
     }
 
@@ -155,13 +160,13 @@ int main(int argc, char** argv)
 
     if (success && requestVmrun)
     {
-        printf("\\n[WARNING] This explicitly requests a hardware VMRUN on CPU 0.\\n");
+        printf("\n[WARNING] This explicitly requests a hardware VMRUN on CPU 0.\n");
         printf("Type RUN VMRUN CPU0 to continue: ");
         char confirmation[32] = {};
         std::cin.getline(confirmation, sizeof(confirmation));
         if (strcmp(confirmation, "RUN VMRUN CPU0") != 0)
         {
-            printf("[SKIP] VMRUN confirmation not received.\\n");
+            printf("[SKIP] VMRUN confirmation not received.\n");
         }
         else
         {
@@ -171,7 +176,7 @@ int main(int argc, char** argv)
     }
     else if (success)
     {
-        printf("[SKIP] VMRUN not requested. Use --vmrun to opt in.\\n");
+        printf("[SKIP] VMRUN not requested. Use --vmrun to opt in.\n");
     }
 
     if (success)
