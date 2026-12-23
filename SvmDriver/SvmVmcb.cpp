@@ -385,8 +385,10 @@ SvmVmcbConfigureInterceptionPolicy(
     // VMMCALL belongs to InterceptMisc1 (offset 0x00C).
     // HLT, IOIO and MSR belong to InterceptMisc2 (offset 0x010).
     const ULONG requiredMisc1 = SVM_VMCB_INTERCEPT_VMMCALL_MISC1;
-    const ULONG requiredMisc2 = SVM_VMCB_INTERCEPT_HLT_MISC2 |
+    const ULONG requiredMisc2 = SVM_VMCB_INTERCEPT_INTR_MISC2 |
+        SVM_VMCB_INTERCEPT_NMI_MISC2 | SVM_VMCB_INTERCEPT_HLT_MISC2 |
         SVM_VMCB_INTERCEPT_IOIO_MISC2 | SVM_VMCB_INTERCEPT_MSR_MISC2;
+    Vmcb->Control.Intercept[2] = SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS;
     Vmcb->Control.Intercept[3] |= requiredMisc1;
     Vmcb->Control.Intercept[4] |= requiredMisc2;
     Vmcb->Control.VmcbCleanBits = 0;
@@ -394,12 +396,13 @@ SvmVmcbConfigureInterceptionPolicy(
     if (Vmcb->Control.GuestAsid == 0 ||
         Vmcb->Control.GuestAsid >= MaxAsid ||
         Vmcb->Control.TlbControl != 1 ||
+        Vmcb->Control.Intercept[2] != SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS ||
         (Vmcb->Control.Intercept[3] & requiredMisc1) != requiredMisc1 ||
         (Vmcb->Control.Intercept[4] & requiredMisc2) != requiredMisc2 ||
         Vmcb->Control.VmcbCleanBits != 0)
         return STATUS_DATA_ERROR;
 
-    SVM_DETAIL("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL VMMCALL(Misc1)=ON HLT/IOIO/MSR(Misc2)=ON\n",
+    SVM_DETAIL("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL VMMCALL(Misc1)=ON Exceptions=ALL INTR/NMI/HLT/IOIO/MSR(Misc2)=ON\n",
         MaxAsid);
     return STATUS_SUCCESS;
 }
