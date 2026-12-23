@@ -151,7 +151,6 @@
     <ClCompile>
       <PreprocessorDefinitions>SVM_VERBOSE_LOG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(SolutionDir)Shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-      <PreprocessorDefinitions>SVM_VERBOSE_LOG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -173,7 +172,7 @@
     <ClCompile Include="SvmGuestMemory.cpp" />
     <ClCompile Include="SvmGuestTables.cpp" />
     <ClCompile Include="SvmGuestIdt.cpp" />
-    <MASM Include="SvmVmrun.asm" />
+    <MASM Include="SvmVmrun.asm" Condition="'$(Platform)'=='x64'" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="SvmLog.h" />
