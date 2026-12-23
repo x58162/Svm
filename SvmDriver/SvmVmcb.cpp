@@ -800,3 +800,60 @@ SvmHsaveFree(
     MmFreeContiguousMemory(Hsave);
     SVM_DETAIL("[SVM] Host Save Area released\n");
 }
+
+
+// Post-VMEXIT validation for the deterministic Guest VMMCALL payload.
+// This routine only inspects the VMCB after an exit; it never enters Guest mode.
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmVmcbValidateVmmcallExit(
+    _In_ const SVM_VMCB* Vmcb,
+    _Out_opt_ PULONG64 GuestNextRip
+    )
+{
+    if (Vmcb == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    PAGED_CODE();
+
+    const ULONG64 exitCode = Vmcb->Control.ExitCode;
+    const ULONG64 guestRax = Vmcb->StateSave.Rax;
+    const ULONG64 guestRip = Vmcb->StateSave.Rip;
+    const ULONG64 nextRip = Vmcb->Control.NextRip;
+
+    if (exitCode != SVM_EXIT_VMMCALL)
+    {
+        DbgPrint("[SVM][VMEXIT] Unexpected ExitCode=0x%llX; expected VMMCALL(0x%llX)\n",
+            (unsigned long long)exitCode,
+            (unsigned long long)SVM_EXIT_VMMCALL);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    if ((ULONG32)guestRax != SVM_GUEST_VMMCALL_SIGNATURE)
+    {
+        DbgPrint("[SVM][VMEXIT] VMMCALL signature mismatch: GuestRAX=0x%llX expected=0x%08X\n",
+            (unsigned long long)guestRax,
+            SVM_GUEST_VMMCALL_SIGNATURE);
+        return STATUS_DATA_ERROR;
+    }
+
+    if (!SvmVmcbIsCanonical48(guestRip) ||
+        !SvmVmcbIsCanonical48(nextRip) ||
+        nextRip <= guestRip)
+    {
+        DbgPrint("[SVM][VMEXIT] Invalid guest RIP transition: RIP=0x%llX NextRIP=0x%llX\n",
+            (unsigned long long)guestRip,
+            (unsigned long long)nextRip);
+        return STATUS_DATA_ERROR;
+    }
+
+    if (GuestNextRip != nullptr)
+        *GuestNextRip = nextRip;
+
+    SVM_DETAIL("[SVM][VMEXIT] VMMCALL verified: ExitCode=0x%llX GuestRAX=0x%08X RIP=0x%llX NextRIP=0x%llX\n",
+        (unsigned long long)exitCode,
+        SVM_GUEST_VMMCALL_SIGNATURE,
+        (unsigned long long)guestRip,
+        (unsigned long long)nextRip);
+    return STATUS_SUCCESS;
+}
