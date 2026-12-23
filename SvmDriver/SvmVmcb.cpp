@@ -384,13 +384,15 @@ SvmVmcbConfigureInterceptionPolicy(
 
     // VMMCALL belongs to InterceptMisc1 (offset 0x00C).
     // HLT, IOIO and MSR belong to InterceptMisc2 (offset 0x010).
-    const ULONG requiredMisc1 = SVM_VMCB_INTERCEPT_VMMCALL_MISC1;
-    const ULONG requiredMisc2 = SVM_VMCB_INTERCEPT_INTR_MISC2 |
-        SVM_VMCB_INTERCEPT_NMI_MISC2 | SVM_VMCB_INTERCEPT_HLT_MISC2 |
-        SVM_VMCB_INTERCEPT_IOIO_MISC2 | SVM_VMCB_INTERCEPT_MSR_MISC2;
-    Vmcb->Control.Intercept[2] = SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS;
-    Vmcb->Control.Intercept[3] |= requiredMisc1;
-    Vmcb->Control.Intercept[4] |= requiredMisc2;
+    const ULONG requiredMisc1 = SVM_VMCB_INTERCEPT_INTR_MISC1 |
+        SVM_VMCB_INTERCEPT_NMI_MISC1 | SVM_VMCB_INTERCEPT_HLT_MISC1 |
+        SVM_VMCB_INTERCEPT_IOIO_MISC1 | SVM_VMCB_INTERCEPT_MSR_MISC1;
+    const ULONG requiredMisc2 = SVM_VMCB_INTERCEPT_VMMCALL_MISC2;
+    // AMD VMCB intercept order: CR-read, CR-write, DR-read, DR-write,
+    // exceptions, misc1, misc2. The seventh dword is architecturally required.
+    Vmcb->Control.Intercept[4] = SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS;
+    Vmcb->Control.Intercept[5] |= requiredMisc1;
+    Vmcb->Control.Intercept[6] |= requiredMisc2;
     Vmcb->Control.VmcbCleanBits = 0;
 
     if (Vmcb->Control.GuestAsid == 0 ||
@@ -500,7 +502,7 @@ SvmVmcbValidatePreparation(
     const SVM_VMCB_CONTROL_AREA* control = &Vmcb->Control;
     const SVM_VMCB_STATE_SAVE_AREA* state = &Vmcb->StateSave;
     const BOOLEAN reservedZero =
-        SvmIsZeroBytes(control->Reserved018, sizeof(control->Reserved018)) &&
+        SvmIsZeroBytes(control->Reserved01C, sizeof(control->Reserved018)) &&
         SvmIsZeroBytes(control->Reserved05D, sizeof(control->Reserved05D)) &&
         control->Reserved0C4 == 0 &&
         SvmIsZeroBytes(control->Reserved0E8, sizeof(control->Reserved0E8)) &&
@@ -695,11 +697,13 @@ SvmVmcbReportGuestState(
         Vmcb->StateSave.Idtr.Limit);
 
     SVM_DETAIL("[SVM] VMCB Control snapshot (read-only):\n");
-    SVM_DETAIL("[SVM]   ASID=%lu TLBControl=0x%X CleanBits=0x%08X Intercept[3]=0x%08X\n",
+    SVM_DETAIL("[SVM]   ASID=%lu TLBControl=0x%X CleanBits=0x%08X Exception=0x%08X Misc1=0x%08X Misc2=0x%08X\n",
         Vmcb->Control.GuestAsid,
         Vmcb->Control.TlbControl,
         Vmcb->Control.VmcbCleanBits,
-        Vmcb->Control.Intercept[3]);
+        Vmcb->Control.Intercept[4],
+        Vmcb->Control.Intercept[5],
+        Vmcb->Control.Intercept[6]);
     SVM_DETAIL("[SVM]   IOPM_BASE_PA=0x%llX MSRPM_BASE_PA=0x%llX TSC_OFFSET=0x%llX\n",
         (unsigned long long)Vmcb->Control.IopmBasePa,
         (unsigned long long)Vmcb->Control.MsrpmBasePa,
