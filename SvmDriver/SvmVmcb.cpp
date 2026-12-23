@@ -227,6 +227,9 @@ SvmVmcbPrepareGuestStateTemplate(
     state->Efer = (1ULL << 8) |       // LME
                   (1ULL << 10) |      // LMA (candidate state)
                   (1ULL << 11);       // NXE; SVME intentionally clear
+    state->Dr6 = 0xFFFF0FF0ULL;       // Architectural reset value.
+    state->Dr7 = 0x400ULL;            // Fixed bit 10 must be set.
+    state->Pat = 0x0007040600070406ULL; // Architectural default PAT.
     state->Rflags = 0x2;
     state->Rip = GuestRip;
     state->Rsp = GuestRsp;
@@ -396,7 +399,7 @@ SvmVmcbConfigureInterceptionPolicy(
         Vmcb->Control.VmcbCleanBits != 0)
         return STATUS_DATA_ERROR;
 
-    SVM_DETAIL("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL VMMCALL(Misc1)=ON HLT/IOIO/MSR(Misc2)=ON\\n",
+    SVM_DETAIL("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL VMMCALL(Misc1)=ON HLT/IOIO/MSR(Misc2)=ON\n",
         MaxAsid);
     return STATUS_SUCCESS;
 }
