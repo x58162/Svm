@@ -263,9 +263,9 @@ static NTSTATUS ValidatePreparedGuestState(
 
     const BOOLEAN valid =
         Context->GuestMemory.GuestPayloadVerified &&
-        Context->Vmcb->Control.Intercept[4] == SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS &&
-        (Context->Vmcb->Control.Intercept[5] & requiredMisc1) == requiredMisc1 &&
-        (Context->Vmcb->Control.Intercept[6] & requiredMisc2) == requiredMisc2 &&
+        Context->Vmcb->Control.InterceptExceptions == SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS &&
+        (Context->Vmcb->Control.InterceptMisc1 & requiredMisc1) == requiredMisc1 &&
+        (Context->Vmcb->Control.InterceptMisc2 & requiredMisc2) == requiredMisc2 &&
         (state->Cr0 & requiredCr0) == requiredCr0 &&
         (state->Cr4 & requiredCr4) == requiredCr4 &&
         (state->Efer & requiredEfer) == requiredEfer &&
