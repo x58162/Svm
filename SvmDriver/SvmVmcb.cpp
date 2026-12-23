@@ -287,7 +287,7 @@ SvmVmcbPrepareGuestStateTemplate(
         state->Cs.Selector, state->Ss.Selector,
         (unsigned long long)state->Cr0, (unsigned long long)state->Cr4,
         (unsigned long long)state->Efer, (unsigned long long)state->Rflags);
-    SVM_DETAIL("[SVM][GUEST] Initial state template populated; descriptor-table caches are filled by later stages; VMRUN prohibited\n");
+    SVM_DETAIL("[SVM][GUEST] Initial state template populated; descriptor-table caches are filled by later stages\n");
     return STATUS_SUCCESS;
 }
 
@@ -522,7 +522,7 @@ SvmVmcbValidatePreparation(
     SVM_DETAIL("[SVM] PREPARE CHECK: VMCB/HSAVE alignment PASS\n");
     SVM_DETAIL("[SVM] PREPARE CHECK: physical address mapping PASS\n");
     SVM_DETAIL("[SVM] PREPARE CHECK: VMCB reserved fields zero PASS\n");
-    SVM_DETAIL("[SVM] PREPARE CHECK PASSED (not VMRUN-ready)\n");
+    SVM_DETAIL("[SVM] PRE-ENTRY VMCB integrity checks PASSED; dedicated smoke-test gate remains required\n");
     return STATUS_SUCCESS;
 }
 
