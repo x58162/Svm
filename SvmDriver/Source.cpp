@@ -785,7 +785,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
     }
 
     SVM_TRACE(
-        "[SVM] Processor contexts prepared: %lu/%lu; resource ranges unique; NPT roots linked; VMRUN NOT EXECUTED\n",
+        "[SVM] Processor contexts prepared: %lu/%lu; resource ranges unique; NPT roots linked; VMRUN deferred (explicit IOCTL only)\n",
         g_ProcessorContextCount,
         processorCount
     );
@@ -906,6 +906,9 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     BOOLEAN eferWritten = FALSE;
     NTSTATUS entryException = STATUS_SUCCESS;
     KIRQL oldIrql = PASSIVE_LEVEL;
+
+    DbgPrint("[SVM][VMRUN] Pre-entry checks passed; requesting single-CPU VMRUN on G%u:N%u\\n",
+        context->ProcessorNumber.Group, context->ProcessorNumber.Number);
 
     // At HIGH_LEVEL the pinned thread cannot be interrupted by ordinary
     // Windows interrupts/DPCs while the per-CPU SVM MSRs are temporarily owned.
