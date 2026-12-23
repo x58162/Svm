@@ -12,6 +12,7 @@
 
 #pragma intrinsic(__cpuid)
 #pragma intrinsic(__readmsr)
+#pragma intrinsic(__writemsr)
 
 static PDEVICE_OBJECT g_DeviceObject = nullptr;
 static SVM_STATUS g_SvmStatus = {};
@@ -38,6 +39,8 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     BOOLEAN OriginalVmHsavePaSaved;
     BOOLEAN SvmAllowed;
     BOOLEAN NptConnected;
+    BOOLEAN VmrunExecuted;
+    BOOLEAN VmrunPassed;
     SVM_NPT_CONTEXT Npt;
     SVM_GUEST_MEMORY_CONTEXT GuestMemory;
 } SVM_PROCESSOR_CONTEXT, *PSVM_PROCESSOR_CONTEXT;
@@ -85,6 +88,8 @@ static VOID FreeProcessorContexts()
         context->OriginalVmHsavePaSaved = FALSE;
         context->SvmAllowed = FALSE;
         context->NptConnected = FALSE;
+        context->VmrunExecuted = FALSE;
+        context->VmrunPassed = FALSE;
         RtlZeroMemory(&context->ProcessorNumber, sizeof(context->ProcessorNumber));
     }
     g_ProcessorContextCount = 0;
@@ -782,6 +787,190 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
     return STATUS_SUCCESS;
 }
 
+// Execute the deterministic VMMCALL payload on one pinned logical CPU.
+// This is deliberately opt-in through IOCTL_SVM_RUN_VMRUN; DriverEntry and
+// resource allocation never enter SVM. The caller holds g_VmcbMutex at PASSIVE_LEVEL.
+static NTSTATUS RunSingleCpuVmrunSmokeTest()
+{
+#if !defined(_M_AMD64)
+    return STATUS_NOT_SUPPORTED;
+#else
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL ||
+        g_ProcessorContextCount == 0 ||
+        g_ProcessorContextCount != g_SvmStatus.ProcessorCount)
+        return STATUS_DEVICE_NOT_READY;
+
+    PSVM_PROCESSOR_CONTEXT context = &g_ProcessorContexts[0];
+    if (!context->AffinityVerified || !context->SvmAllowed ||
+        !context->VmcbVerified || !context->NptConnected ||
+        !context->GuestMemory.Verified || context->Vmcb == nullptr ||
+        context->Hsave == nullptr)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    NTSTATUS status = ValidatePreparedGuestState(context);
+    if (NT_SUCCESS(status))
+    {
+        status = SvmVmcbValidatePreparation(
+            context->Vmcb,
+            context->VmcbPhysicalAddress,
+            context->Hsave,
+            context->HsavePhysicalAddress);
+    }
+    if (!NT_SUCCESS(status))
+    {
+        DbgPrint("[SVM][VMRUN] Pre-entry validation failed: 0x%08X\\n", status);
+        return status;
+    }
+
+    GROUP_AFFINITY targetAffinity = {};
+    GROUP_AFFINITY previousAffinity = {};
+    PROCESSOR_NUMBER currentProcessor = {};
+    targetAffinity.Group = context->ProcessorNumber.Group;
+    targetAffinity.Mask = ((KAFFINITY)1) << context->ProcessorNumber.Number;
+    KeSetSystemGroupAffinityThread(&targetAffinity, &previousAffinity);
+    KeGetCurrentProcessorNumberEx(&currentProcessor);
+
+    if (currentProcessor.Group != context->ProcessorNumber.Group ||
+        currentProcessor.Number != context->ProcessorNumber.Number)
+    {
+        KeRevertToUserGroupAffinityThread(&previousAffinity);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    // Re-read the MSRs on the actual target CPU. If another SVM owner has
+    // already enabled SVME, do not overwrite its HSAVE pointer.
+    ULONG64 originalEfer = 0;
+    ULONG64 originalHsavePa = 0;
+    ULONG64 vmCr = 0;
+    __try
+    {
+        originalEfer = __readmsr(0xC0000080);
+        originalHsavePa = __readmsr(0xC0010117);
+        vmCr = __readmsr(0xC0010114);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        status = GetExceptionCode();
+    }
+
+    if (!NT_SUCCESS(status))
+    {
+        KeRevertToUserGroupAffinityThread(&previousAffinity);
+        return status;
+    }
+
+    if ((vmCr & (1ULL << 4)) != 0 ||
+        (originalEfer & (1ULL << 12)) != 0)
+    {
+        KeRevertToUserGroupAffinityThread(&previousAffinity);
+        DbgPrint("[SVM][VMRUN] Refusing entry: VM_CR.SVMDIS=%u EFER.SVME=%u (existing SVM owner may be active)\\n",
+            (ULONG)((vmCr >> 4) & 1),
+            (ULONG)((originalEfer >> 12) & 1));
+        return STATUS_DEVICE_BUSY;
+    }
+
+    const ULONG64 vmcbPa = (ULONG64)context->VmcbPhysicalAddress.QuadPart;
+    const ULONG64 hsavePa = (ULONG64)context->HsavePhysicalAddress.QuadPart;
+    if (vmcbPa == 0 || hsavePa == 0 ||
+        (vmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        (hsavePa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        vmcbPa == hsavePa)
+    {
+        KeRevertToUserGroupAffinityThread(&previousAffinity);
+        return STATUS_DATATYPE_MISALIGNMENT;
+    }
+
+    // Clear stale exit metadata and re-arm the guest entry state.
+    context->Vmcb->Control.ExitCode = 0;
+    context->Vmcb->Control.ExitInfo1 = 0;
+    context->Vmcb->Control.ExitInfo2 = 0;
+    context->Vmcb->Control.ExitInterruptInfo = 0;
+    context->Vmcb->Control.NextRip = 0;
+    context->Vmcb->Control.VmcbCleanBits = 0;
+    context->Vmcb->StateSave.Rax = 0;
+    context->Vmcb->StateSave.Rflags = 0x2;
+
+    BOOLEAN hsaveWritten = FALSE;
+    BOOLEAN eferWritten = FALSE;
+    NTSTATUS entryException = STATUS_SUCCESS;
+    KIRQL oldIrql = PASSIVE_LEVEL;
+
+    // At HIGH_LEVEL the pinned thread cannot be interrupted by ordinary
+    // Windows interrupts/DPCs while the per-CPU SVM MSRs are temporarily owned.
+    KeRaiseIrql(HIGH_LEVEL, &oldIrql);
+    __try
+    {
+        __writemsr(0xC0010117, hsavePa); // VM_HSAVE_PA must be set before SVME.
+        hsaveWritten = TRUE;
+        __writemsr(0xC0000080, originalEfer | (1ULL << 12));
+        eferWritten = TRUE;
+        KeMemoryBarrier();
+        SvmVmrunRaw(vmcbPa);
+        KeMemoryBarrier();
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        entryException = GetExceptionCode();
+    }
+
+    // VMRUN returns to the host on every handled VMEXIT. Restore the original
+    // per-CPU MSRs before lowering IRQL or allowing the thread to migrate.
+    if (eferWritten)
+        __writemsr(0xC0000080, originalEfer);
+    if (hsaveWritten)
+        __writemsr(0xC0010117, originalHsavePa);
+    KeMemoryBarrier();
+    KeLowerIrql(oldIrql);
+
+    ULONG64 restoredEfer = 0;
+    ULONG64 restoredHsavePa = 0;
+    __try
+    {
+        restoredEfer = __readmsr(0xC0000080);
+        restoredHsavePa = __readmsr(0xC0010117);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        status = GetExceptionCode();
+    }
+
+    KeRevertToUserGroupAffinityThread(&previousAffinity);
+
+    context->VmrunExecuted = (hsaveWritten && eferWritten && NT_SUCCESS(entryException));
+    context->VmrunPassed = FALSE;
+
+    if (!NT_SUCCESS(entryException))
+    {
+        DbgPrint("[SVM][VMRUN] Entry/exit raised exception: 0x%08X\\n", entryException);
+        return entryException;
+    }
+    if (!NT_SUCCESS(status))
+        return status;
+    if (restoredEfer != originalEfer || restoredHsavePa != originalHsavePa)
+    {
+        DbgPrint("[SVM][VMRUN] Host MSR restore mismatch: EFER 0x%llX/0x%llX HSAVE 0x%llX/0x%llX\\n",
+            (unsigned long long)restoredEfer,
+            (unsigned long long)originalEfer,
+            (unsigned long long)restoredHsavePa,
+            (unsigned long long)originalHsavePa);
+        return STATUS_DATA_ERROR;
+    }
+
+    ULONG64 guestNextRip = 0;
+    status = SvmVmcbValidateVmmcallExit(context->Vmcb, &guestNextRip);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    context->VmrunPassed = TRUE;
+    SVM_EVENT("[SVM][VMRUN] PASS CPU G%u:N%u Exit=VMMCALL GuestRAX=0x%08X NextRIP=0x%llX; Host EFER/VM_HSAVE_PA restored\\n",
+        context->ProcessorNumber.Group,
+        context->ProcessorNumber.Number,
+        SVM_GUEST_VMMCALL_SIGNATURE,
+        (unsigned long long)guestNextRip);
+    return STATUS_SUCCESS;
+#endif
+}
+
 // ============================================================
 // SVM CPU diagnostic (preserved from the existing project)
 // ============================================================
@@ -997,7 +1186,8 @@ static NTSTATUS DispatchDeviceControl(
 
     if (controlCode != IOCTL_SVM_GET_STATUS &&
         controlCode != IOCTL_SVM_ALLOCATE_VMCB &&
-        controlCode != IOCTL_SVM_FREE_VMCB)
+        controlCode != IOCTL_SVM_FREE_VMCB &&
+        controlCode != IOCTL_SVM_RUN_VMRUN)
     {
         status = STATUS_INVALID_DEVICE_REQUEST;
         goto Complete;
@@ -1057,6 +1247,10 @@ static NTSTATUS DispatchDeviceControl(
             status = STATUS_NOT_FOUND;
         }
     }
+    else if (controlCode == IOCTL_SVM_RUN_VMRUN)
+    {
+        status = RunSingleCpuVmrunSmokeTest();
+    }
     else
     {
         status = STATUS_SUCCESS;
@@ -1070,6 +1264,13 @@ static NTSTATUS DispatchDeviceControl(
         RtlCopyMemory(result, &g_SvmStatus, sizeof(SVM_STATUS));
 
         result->Flags = SVM_FLAG_DRIVER_LOADED;
+
+        if (g_ProcessorContextCount != 0 &&
+            g_ProcessorContexts[0].VmrunExecuted)
+            result->Flags |= SVM_FLAG_VMRUN_EXECUTED;
+        if (g_ProcessorContextCount != 0 &&
+            g_ProcessorContexts[0].VmrunPassed)
+            result->Flags |= SVM_FLAG_VMRUN_PASSED;
 
         if (g_ProcessorContextCount != 0 &&
             g_ProcessorContextCount == g_SvmStatus.ProcessorCount)
