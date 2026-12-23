@@ -257,11 +257,13 @@ static NTSTATUS ValidatePreparedGuestState(
     const ULONG64 requiredCr4 = (1ULL << 5);
     const ULONG64 requiredEfer = (1ULL << 8) | (1ULL << 10) | (1ULL << 11);
     const ULONG requiredMisc1 = SVM_VMCB_INTERCEPT_VMMCALL_MISC1;
-    const ULONG requiredMisc2 = SVM_VMCB_INTERCEPT_HLT_MISC2 |
+    const ULONG requiredMisc2 = SVM_VMCB_INTERCEPT_INTR_MISC2 |
+        SVM_VMCB_INTERCEPT_NMI_MISC2 | SVM_VMCB_INTERCEPT_HLT_MISC2 |
         SVM_VMCB_INTERCEPT_IOIO_MISC2 | SVM_VMCB_INTERCEPT_MSR_MISC2;
 
     const BOOLEAN valid =
         Context->GuestMemory.GuestPayloadVerified &&
+        Context->Vmcb->Control.Intercept[2] == SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS &&
         (Context->Vmcb->Control.Intercept[3] & requiredMisc1) == requiredMisc1 &&
         (Context->Vmcb->Control.Intercept[4] & requiredMisc2) == requiredMisc2 &&
         (state->Cr0 & requiredCr0) == requiredCr0 &&
