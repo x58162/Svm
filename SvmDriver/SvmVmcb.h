@@ -294,3 +294,15 @@ VOID
 SvmVmcbFree(
     _In_opt_ PSVM_VMCB Vmcb
     );
+
+
+// Raw AMD64 VMRUN instruction primitive. This is intentionally not invoked
+// by the driver yet; the caller must establish per-CPU SVME/VM_HSAVE_PA and
+// pass a fully validated VMCB before any execution path may call it.
+#if defined(_M_AMD64)
+extern "C"
+VOID
+SvmVmrunRaw(
+    _In_ ULONG64 VmcbPhysicalAddress
+    );
+#endif
