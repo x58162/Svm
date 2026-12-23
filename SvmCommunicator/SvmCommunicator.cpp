@@ -105,8 +105,15 @@ static bool SendRequest(
     return true;
 }
 
-int main()
+int main(int argc, char** argv)
 {
+    const bool requestVmrun = (argc == 2 && strcmp(argv[1], "--vmrun") == 0);
+    if (argc > 2 || (argc == 2 && !requestVmrun))
+    {
+        printf("Usage: SvmCommunicator.exe [--vmrun]\\n");
+        return 2;
+    }
+
     printf("========================================\n");
     printf("       AMD SVM COMMUNICATOR\n");
     printf("========================================\n");
@@ -144,6 +151,27 @@ int main()
     {
         success = SendRequest(
             hDevice, IOCTL_SVM_GET_STATUS, "VERIFY VMCB", status);
+    }
+
+    if (success && requestVmrun)
+    {
+        printf("\\n[WARNING] This explicitly requests a hardware VMRUN on CPU 0.\\n");
+        printf("Type RUN VMRUN CPU0 to continue: ");
+        char confirmation[32] = {};
+        std::cin.getline(confirmation, sizeof(confirmation));
+        if (strcmp(confirmation, "RUN VMRUN CPU0") != 0)
+        {
+            printf("[SKIP] VMRUN confirmation not received.\\n");
+        }
+        else
+        {
+            success = SendRequest(
+                hDevice, IOCTL_SVM_RUN_VMRUN, "RUN VMRUN CPU0", status);
+        }
+    }
+    else if (success)
+    {
+        printf("[SKIP] VMRUN not requested. Use --vmrun to opt in.\\n");
     }
 
     if (success)
