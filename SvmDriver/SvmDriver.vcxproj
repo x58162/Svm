@@ -173,6 +173,7 @@
     <ClCompile Include="SvmGuestMemory.cpp" />
     <ClCompile Include="SvmGuestTables.cpp" />
     <ClCompile Include="SvmGuestIdt.cpp" />
+    <MASM Include="SvmVmrun.asm" />
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="SvmLog.h" />
