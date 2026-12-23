@@ -1,58 +1,49 @@
 ; AMD64 raw SVM entry primitive.
-; Invoked only by the explicit IOCTL_SVM_RUN_VMRUN smoke-test path. The
-; caller establishes EFER.SVME and VM_HSAVE_PA on this exact processor and
-; supplies the validated VMCB plus the Host/Guest recovery protocol.
-;
 ; Windows x64 ABI: RCX = physical address of a 4-KiB-aligned VMCB.
 ;
-; Preserve every general-purpose register across the Guest interval. SVM
-; saves the architectural Host control state in the HSAVE page, but software
-; must not assume that arbitrary Guest code leaves Host GPRs untouched.
-; This routine deliberately does not enable SVME, write HSAVE, change IRQL,
-; mask interrupts, or interpret the VMEXIT reason.
+; This routine preserves all Windows x64 nonvolatile GPRs and emits unwind
+; metadata. The unwind metadata matters because the caller surrounds VMRUN
+; with SEH: if the VMRUN instruction raises a host exception (for example,
+; #GP due to invalid SVM state), the OS unwinder must be able to restore RSP
+; and the nonvolatile registers while unwinding through this frame.
+;
+; Volatile GPRs may be clobbered, as permitted by the Windows x64 ABI.
+; The caller owns EFER.SVME, VM_HSAVE_PA, CPU affinity, IRQL and VMCB setup.
 
 .code
 PUBLIC SvmVmrunRaw
 
-SvmVmrunRaw PROC
-    ; Save caller GPR state before using RAX for the VMCB physical address.
-    push    rax
-    push    rcx
-    push    rdx
+SvmVmrunRaw PROC FRAME
     push    rbx
+    .pushreg rbx
     push    rbp
+    .pushreg rbp
     push    rsi
+    .pushreg rsi
     push    rdi
-    push    r8
-    push    r9
-    push    r10
-    push    r11
+    .pushreg rdi
     push    r12
+    .pushreg r12
     push    r13
+    .pushreg r13
     push    r14
+    .pushreg r14
     push    r15
+    .pushreg r15
+    .endprolog
 
-    ; RCX remains the first-argument VMCB physical address.
+    ; VMRUN takes the physical VMCB address in RAX.
     mov     rax, rcx
     db      0Fh, 01h, 0D8h       ; VMRUN RAX
 
-    ; Restore in strict reverse order. No calls are made while the stack
-    ; contains this save frame, so the Windows x64 shadow-space ABI is intact.
     pop     r15
     pop     r14
     pop     r13
     pop     r12
-    pop     r11
-    pop     r10
-    pop     r9
-    pop     r8
     pop     rdi
     pop     rsi
     pop     rbp
     pop     rbx
-    pop     rdx
-    pop     rcx
-    pop     rax
     ret
 SvmVmrunRaw ENDP
 
