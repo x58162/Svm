@@ -18,6 +18,28 @@ SvmGuestMakeSegmentDescriptor(
         ((ULONG64)((Base >> 24) & 0xFF) << 56);
 }
 
+static ULONG64
+SvmGuestReadTssDescriptorBase(
+    _In_ const ULONG64* Gdt
+    )
+{
+    const ULONG64 low = Gdt[3];
+    const ULONG64 high = Gdt[4];
+    return ((low >> 16) & 0xFFFFFFULL) |
+        (((low >> 56) & 0xFFULL) << 24) |
+        ((high & 0xFFFFFFFFULL) << 32);
+}
+
+static ULONG32
+SvmGuestReadTssDescriptorLimit(
+    _In_ const ULONG64* Gdt
+    )
+{
+    const ULONG64 low = Gdt[3];
+    return (ULONG32)((low & 0xFFFFULL) |
+        (((low >> 48) & 0x0FULL) << 16));
+}
+
 static VOID
 SvmGuestWriteTssDescriptor(
     _Out_writes_(2) ULONG64* Gdt,
@@ -86,21 +108,37 @@ SvmGuestTablesBuildAndVerify(
 
     ULONG validMask = 0;
     if (gdt[0] == 0) validMask |= (1u << 0);
-    if ((gdt[1] & (1ULL << 53)) != 0) validMask |= (1u << 1);
-    if (((gdt[1] >> 40) & 0xFF) == 0x9B) validMask |= (1u << 2);
-    if (((gdt[2] >> 40) & 0xFF) == 0x93) validMask |= (1u << 3);
-    if (((gdt[3] >> 40) & 0xFF) == 0x8B) validMask |= (1u << 4);
-    if (gdt[4] == 0) validMask |= (1u << 5);
-    if (tss->Rsp0 == SVM_GUEST_STACK_GVA + SVM_GUEST_PAGE_SIZE) validMask |= (1u << 6);
-    if (tss->IoMapBase == sizeof(SVM_GUEST_TSS64)) validMask |= (1u << 7);
-    if (Vmcb->StateSave.Gdtr.Base == SVM_GUEST_GDT_GVA) validMask |= (1u << 8);
-    if (Vmcb->StateSave.Gdtr.Limit == 39) validMask |= (1u << 9);
-    if (Vmcb->StateSave.Tr.Selector == 0x18) validMask |= (1u << 10);
-    if (Vmcb->StateSave.Tr.Attributes == 0x008B) validMask |= (1u << 11);
-    if (Vmcb->StateSave.Tr.Base == SVM_GUEST_TSS_GVA) validMask |= (1u << 12);
-    if (Vmcb->StateSave.Tr.Limit == 0x67) validMask |= (1u << 13);
+    if (gdt[1] == SvmGuestMakeSegmentDescriptor(0, 0xFFFFF, 0x9B, 0xA))
+        validMask |= (1u << 1);
+    if (gdt[2] == SvmGuestMakeSegmentDescriptor(0, 0xFFFFF, 0x93, 0xC))
+        validMask |= (1u << 2);
+    if (((gdt[3] >> 40) & 0xFF) == 0x8B) validMask |= (1u << 3);
+    if (SvmGuestReadTssDescriptorBase(gdt) == SVM_GUEST_TSS_GVA)
+        validMask |= (1u << 4);
+    if (SvmGuestReadTssDescriptorLimit(gdt) == sizeof(SVM_GUEST_TSS64) - 1)
+        validMask |= (1u << 5);
+    if (gdt[4] == 0) validMask |= (1u << 6);
+    if (tss->Reserved0 == 0 && tss->Reserved1 == 0 &&
+        tss->Reserved2 == 0 && tss->Reserved3 == 0)
+        validMask |= (1u << 7);
+    if (tss->Rsp0 == SVM_GUEST_STACK_GVA + SVM_GUEST_PAGE_SIZE &&
+        tss->Rsp1 == 0 && tss->Rsp2 == 0)
+        validMask |= (1u << 8);
+    if (tss->Ist1 == 0 && tss->Ist2 == 0 && tss->Ist3 == 0 &&
+        tss->Ist4 == 0 && tss->Ist5 == 0 && tss->Ist6 == 0 &&
+        tss->Ist7 == 0)
+        validMask |= (1u << 9);
+    if (tss->IoMapBase == sizeof(SVM_GUEST_TSS64)) validMask |= (1u << 10);
+    if (Vmcb->StateSave.Gdtr.Base == SVM_GUEST_GDT_GVA) validMask |= (1u << 11);
+    if (Vmcb->StateSave.Gdtr.Limit == (5 * sizeof(ULONG64)) - 1)
+        validMask |= (1u << 12);
+    if (Vmcb->StateSave.Tr.Selector == 0x18) validMask |= (1u << 13);
+    if (Vmcb->StateSave.Tr.Attributes == 0x008B) validMask |= (1u << 14);
+    if (Vmcb->StateSave.Tr.Base == SVM_GUEST_TSS_GVA) validMask |= (1u << 15);
+    if (Vmcb->StateSave.Tr.Limit == sizeof(SVM_GUEST_TSS64) - 1)
+        validMask |= (1u << 16);
 
-    const ULONG expectedMask = 0x3FFF;
+    const ULONG expectedMask = 0x1FFFF;
     const BOOLEAN valid = (validMask == expectedMask);
     if (!valid)
     {
