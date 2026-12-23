@@ -971,6 +971,12 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return STATUS_DATA_ERROR;
     }
 
+    DbgPrint("[SVM][VMRUN] Host returned: ExitCode=0x%llX GuestRAX=0x%llX GuestRIP=0x%llX NextRIP=0x%llX\\n",
+        (unsigned long long)context->Vmcb->Control.ExitCode,
+        (unsigned long long)context->Vmcb->StateSave.Rax,
+        (unsigned long long)context->Vmcb->StateSave.Rip,
+        (unsigned long long)context->Vmcb->Control.NextRip);
+
     ULONG64 guestNextRip = 0;
     status = SvmVmcbValidateVmmcallExit(context->Vmcb, &guestNextRip);
     if (!NT_SUCCESS(status))
@@ -1264,7 +1270,9 @@ static NTSTATUS DispatchDeviceControl(
     }
     else if (controlCode == IOCTL_SVM_RUN_VMRUN)
     {
+        SVM_EVENT("[SVM][IOCTL] IOCTL_SVM_RUN_VMRUN received; starting CPU0 smoke test\\n");
         status = RunSingleCpuVmrunSmokeTest();
+        SVM_EVENT("[SVM][IOCTL] VMRUN smoke test returned NTSTATUS=0x%08X\\n", status);
     }
     else
     {
