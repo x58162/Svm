@@ -382,8 +382,8 @@ SvmVmcbConfigureInterceptionPolicy(
     Vmcb->Control.GuestAsid = 1;
     Vmcb->Control.TlbControl = 1;
 
-    // VMMCALL belongs to InterceptMisc1 (offset 0x00C).
-    // HLT, IOIO and MSR belong to InterceptMisc2 (offset 0x010).
+    // INTR/NMI/HLT/IOIO/MSR belong to InterceptMisc1 (offset 0x014).
+    // VMMCALL belongs to InterceptMisc2 (offset 0x018).
     const ULONG requiredMisc1 = SVM_VMCB_INTERCEPT_INTR_MISC1 |
         SVM_VMCB_INTERCEPT_NMI_MISC1 | SVM_VMCB_INTERCEPT_HLT_MISC1 |
         SVM_VMCB_INTERCEPT_IOIO_MISC1 | SVM_VMCB_INTERCEPT_MSR_MISC1;
@@ -398,9 +398,9 @@ SvmVmcbConfigureInterceptionPolicy(
     if (Vmcb->Control.GuestAsid == 0 ||
         Vmcb->Control.GuestAsid >= MaxAsid ||
         Vmcb->Control.TlbControl != 1 ||
-        Vmcb->Control.Intercept[2] != SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS ||
-        (Vmcb->Control.Intercept[3] & requiredMisc1) != requiredMisc1 ||
-        (Vmcb->Control.Intercept[4] & requiredMisc2) != requiredMisc2 ||
+        Vmcb->Control.Intercept[4] != SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS ||
+        (Vmcb->Control.Intercept[5] & requiredMisc1) != requiredMisc1 ||
+        (Vmcb->Control.Intercept[6] & requiredMisc2) != requiredMisc2 ||
         Vmcb->Control.VmcbCleanBits != 0)
         return STATUS_DATA_ERROR;
 
@@ -502,7 +502,7 @@ SvmVmcbValidatePreparation(
     const SVM_VMCB_CONTROL_AREA* control = &Vmcb->Control;
     const SVM_VMCB_STATE_SAVE_AREA* state = &Vmcb->StateSave;
     const BOOLEAN reservedZero =
-        SvmIsZeroBytes(control->Reserved01C, sizeof(control->Reserved018)) &&
+        SvmIsZeroBytes(control->Reserved01C, sizeof(control->Reserved01C)) &&
         SvmIsZeroBytes(control->Reserved05D, sizeof(control->Reserved05D)) &&
         control->Reserved0C4 == 0 &&
         SvmIsZeroBytes(control->Reserved0E8, sizeof(control->Reserved0E8)) &&
