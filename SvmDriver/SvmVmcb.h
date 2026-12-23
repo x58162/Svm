@@ -302,9 +302,8 @@ SvmVmcbFree(
     );
 
 
-// Raw AMD64 VMRUN instruction primitive. This is intentionally not invoked
-// by the driver yet; the caller must establish per-CPU SVME/VM_HSAVE_PA and
-// pass a fully validated VMCB before any execution path may call it.
+// Raw AMD64 VMRUN primitive. Invoked only by the opt-in single-CPU smoke-test
+// IOCTL after per-CPU SVME/VM_HSAVE_PA setup and VMCB pre-entry validation.
 #if defined(_M_AMD64)
 extern "C"
 VOID
