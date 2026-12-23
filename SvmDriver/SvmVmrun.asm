@@ -1,7 +1,7 @@
 ; AMD64 raw SVM entry primitive.
-; Not called by DriverEntry or an IOCTL. The caller must first establish
-; EFER.SVME and VM_HSAVE_PA on this exact processor, and provide a fully
-; validated VMCB plus a recoverable Guest/Host transition.
+; Invoked only by the explicit IOCTL_SVM_RUN_VMRUN smoke-test path. The
+; caller establishes EFER.SVME and VM_HSAVE_PA on this exact processor and
+; supplies the validated VMCB plus the Host/Guest recovery protocol.
 ;
 ; Windows x64 ABI: RCX = physical address of a 4-KiB-aligned VMCB.
 ;
