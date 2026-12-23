@@ -6,8 +6,8 @@
 #define SVM_VMCB_PAGE_SIZE  0x1000
 #define SVM_VMCB_PAGE_ALIGN 0x1000
 
-// InterceptMisc1 is Control.Intercept[3] (offset 0x00C).
-// InterceptMisc2 is Control.Intercept[4] (offset 0x010).
+// AMD VMCB intercept order: CR-read[0], CR-write[1], DR-read[2], DR-write[3],
+// exceptions[4], InterceptMisc1[5] (0x014), InterceptMisc2[6] (0x018).
 #define SVM_VMCB_INTERCEPT_INTR_MISC1    (1u << 0)
 #define SVM_VMCB_INTERCEPT_NMI_MISC1     (1u << 1)
 #define SVM_VMCB_INTERCEPT_HLT_MISC1     (1u << 24)
