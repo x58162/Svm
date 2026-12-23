@@ -910,9 +910,10 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     DbgPrint("[SVM][VMRUN] Pre-entry checks passed; requesting single-CPU VMRUN on G%u:N%u\n",
         context->ProcessorNumber.Group, context->ProcessorNumber.Number);
 
-    // At HIGH_LEVEL the pinned thread cannot be interrupted by ordinary
-    // Windows interrupts/DPCs while the per-CPU SVM MSRs are temporarily owned.
-    KeRaiseIrql(HIGH_LEVEL, &oldIrql);
+    // DISPATCH_LEVEL prevents this thread from being scheduled away while
+    // the per-CPU SVM MSRs are temporarily changed. Do not raise to HIGH_LEVEL:
+    // synchronous host exceptions must retain a viable kernel dispatch path.
+    KeRaiseIrql(DISPATCH_LEVEL, &oldIrql);
     __try
     {
         __writemsr(0xC0010117, hsavePa); // VM_HSAVE_PA must be set before SVME.
