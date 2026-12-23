@@ -978,7 +978,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 
     if (!NT_SUCCESS(restoreException))
     {
-        DbgPrint("[SVM][VMRUN] Host MSR restore raised exception: 0x%08X\\n", restoreException);
+        DbgPrint("[SVM][VMRUN] Host MSR restore raised exception: 0x%08X\n", restoreException);
         return restoreException;
     }
     if (!NT_SUCCESS(entryException))
