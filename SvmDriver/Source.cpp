@@ -268,6 +268,9 @@ static NTSTATUS ValidatePreparedGuestState(
         (state->Cr4 & requiredCr4) == requiredCr4 &&
         (state->Efer & requiredEfer) == requiredEfer &&
         (state->Efer & (1ULL << 12)) == 0 &&
+        state->Dr6 == 0xFFFF0FF0ULL &&
+        state->Dr7 == 0x400ULL &&
+        state->Pat == 0x0007040600070406ULL &&
         (state->Cr3 & (SVM_GUEST_PAGE_SIZE - 1)) == 0 &&
         state->Cr3 == Context->GuestMemory.GuestCr3 &&
         SvmIsCanonicalGuestAddress(state->Rip) &&
@@ -806,6 +809,8 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         !context->GuestMemory.Verified || context->Vmcb == nullptr ||
         context->Hsave == nullptr)
         return STATUS_INVALID_DEVICE_STATE;
+    if (context->VmrunExecuted)
+        return STATUS_DEVICE_BUSY;
 
     NTSTATUS status = ValidatePreparedGuestState(context);
     if (NT_SUCCESS(status))
@@ -886,6 +891,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     context->Vmcb->Control.ExitInfo2 = 0;
     context->Vmcb->Control.ExitInterruptInfo = 0;
     context->Vmcb->Control.NextRip = 0;
+    context->Vmcb->Control.TlbControl = 1;
     context->Vmcb->Control.VmcbCleanBits = 0;
     context->Vmcb->StateSave.Rax = 0;
     context->Vmcb->StateSave.Rflags = 0x2;
