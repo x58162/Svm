@@ -12,6 +12,11 @@
 #define SVM_VMCB_INTERCEPT_IOIO    (1u << 27)
 #define SVM_VMCB_INTERCEPT_MSR     (1u << 28)
 
+// AMD SVM architectural VMEXIT codes used by the isolated smoke test.
+#define SVM_EXIT_HLT                0x0000000000000078ULL
+#define SVM_EXIT_VMMCALL            0x0000000000000081ULL
+#define SVM_GUEST_VMMCALL_SIGNATURE 0x314D5653UL /* "SVM1" */
+
 //
 // AMD64 APM Volume 2, Publication 24593, Revision 3.39,
 // Appendix B: Tables B-1 and B-2.
@@ -306,3 +311,13 @@ SvmVmrunRaw(
     _In_ ULONG64 VmcbPhysicalAddress
     );
 #endif
+
+
+// Validate the VMMCALL exit produced by the isolated Guest smoke-test payload.
+// This is a post-exit parser only; it does not execute VMRUN.
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmVmcbValidateVmmcallExit(
+    _In_ const SVM_VMCB* Vmcb,
+    _Out_opt_ PULONG64 GuestNextRip
+    );
