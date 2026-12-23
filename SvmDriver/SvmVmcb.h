@@ -6,8 +6,8 @@
 #define SVM_VMCB_PAGE_SIZE  0x1000
 #define SVM_VMCB_PAGE_ALIGN 0x1000
 
-// AMD VMCB intercept order: CR-read[0], CR-write[1], DR-read[2], DR-write[3],
-// exceptions[4], InterceptMisc1[5] (0x014), InterceptMisc2[6] (0x018).
+// AMD VMCB intercept layout: four 16-bit CR/DR masks, then 32-bit
+// exception, Misc1, and Misc2 masks at offsets 0x008, 0x00C, and 0x010.
 #define SVM_VMCB_INTERCEPT_INTR_MISC1    (1u << 0)
 #define SVM_VMCB_INTERCEPT_NMI_MISC1     (1u << 1)
 #define SVM_VMCB_INTERCEPT_HLT_MISC1     (1u << 24)
@@ -42,8 +42,14 @@ C_ASSERT(sizeof(SVM_VMCB_SEGMENT) == 0x10);
 
 typedef struct _SVM_VMCB_CONTROL_AREA
 {
-    ULONG Intercept[7];                 // 0x000 - 0x01B
-    UCHAR Reserved01C[0x20];            // 0x01C - 0x03B
+    USHORT InterceptCrRead;             // 0x000
+    USHORT InterceptCrWrite;            // 0x002
+    USHORT InterceptDrRead;             // 0x004
+    USHORT InterceptDrWrite;            // 0x006
+    ULONG InterceptExceptions;          // 0x008
+    ULONG InterceptMisc1;               // 0x00C
+    ULONG InterceptMisc2;               // 0x010
+    UCHAR Reserved014[0x2C];            // 0x014 - 0x03F
     USHORT PauseFilterThreshold;        // 0x03C
     USHORT PauseFilterCount;            // 0x03E
 
@@ -84,7 +90,14 @@ typedef struct _SVM_VMCB_CONTROL_AREA
 } SVM_VMCB_CONTROL_AREA, *PSVM_VMCB_CONTROL_AREA;
 
 C_ASSERT(sizeof(SVM_VMCB_CONTROL_AREA) == 0x400);
-C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, Reserved01C) == 0x01C);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, InterceptCrRead) == 0x000);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, InterceptCrWrite) == 0x002);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, InterceptDrRead) == 0x004);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, InterceptDrWrite) == 0x006);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, InterceptExceptions) == 0x008);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, InterceptMisc1) == 0x00C);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, InterceptMisc2) == 0x010);
+C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, Reserved014) == 0x014);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, IopmBasePa) == 0x040);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, GuestAsid) == 0x058);
 C_ASSERT(FIELD_OFFSET(SVM_VMCB_CONTROL_AREA, ExitCode) == 0x070);
