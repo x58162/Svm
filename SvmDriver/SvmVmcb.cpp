@@ -404,7 +404,7 @@ SvmVmcbConfigureInterceptionPolicy(
         Vmcb->Control.VmcbCleanBits != 0)
         return STATUS_DATA_ERROR;
 
-    SVM_DETAIL("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL VMMCALL(Misc1)=ON Exceptions=ALL INTR/NMI/HLT/IOIO/MSR(Misc2)=ON\n",
+    SVM_DETAIL("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL Exceptions=ALL INTR/NMI/HLT/IOIO/MSR(Misc1)=ON VMMCALL(Misc2)=ON\n",
         MaxAsid);
     return STATUS_SUCCESS;
 }
