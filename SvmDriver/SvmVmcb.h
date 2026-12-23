@@ -6,11 +6,12 @@
 #define SVM_VMCB_PAGE_SIZE  0x1000
 #define SVM_VMCB_PAGE_ALIGN 0x1000
 
-// InterceptMisc1 is VMCB Control.Intercept[3] (offset 0x00C).
-#define SVM_VMCB_INTERCEPT_VMMCALL (1u << 1)
-#define SVM_VMCB_INTERCEPT_HLT     (1u << 24)
-#define SVM_VMCB_INTERCEPT_IOIO    (1u << 27)
-#define SVM_VMCB_INTERCEPT_MSR     (1u << 28)
+// InterceptMisc1 is Control.Intercept[3] (offset 0x00C).
+// InterceptMisc2 is Control.Intercept[4] (offset 0x010).
+#define SVM_VMCB_INTERCEPT_VMMCALL_MISC1 (1u << 1)
+#define SVM_VMCB_INTERCEPT_HLT_MISC2     (1u << 24)
+#define SVM_VMCB_INTERCEPT_IOIO_MISC2    (1u << 27)
+#define SVM_VMCB_INTERCEPT_MSR_MISC2     (1u << 28)
 
 // AMD SVM architectural VMEXIT codes used by the isolated smoke test.
 #define SVM_EXIT_HLT                0x0000000000000078ULL
