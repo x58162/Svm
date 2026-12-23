@@ -8,7 +8,7 @@ Class=Sample ; TODO: edit Class
 ClassGuid={78A1C341-4539-11d3-B88D-00C04FAD5171} ; TODO: edit ClassGuid
 Provider=%ManufacturerName%
 CatalogFile=SvmDriver.cat
-DriverVer= ; TODO: set DriverVer in stampinf property pages
+DriverVer=12/19/2026,1.0.0.0
 PnpLockDown=1
 
 [DestinationDirs]
