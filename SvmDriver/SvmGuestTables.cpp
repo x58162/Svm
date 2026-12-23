@@ -178,6 +178,6 @@ SvmGuestTablesBuildAndVerify(
         Vmcb->StateSave.Tr.Selector,
         (unsigned long long)tss->Rsp0,
         tss->IoMapBase);
-    SVM_DETAIL("[SVM][GDT/TSS] Backing pages already covered by Guest GVA and NPT mappings; IDTR remains unset; VMRUN prohibited\n");
+    SVM_DETAIL("[SVM][GDT/TSS] Backing pages covered by Guest GVA and NPT mappings; IDTR is populated by the next preparation stage\n");
     return STATUS_SUCCESS;
 }
