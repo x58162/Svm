@@ -1,36 +1,58 @@
 ; AMD64 raw SVM entry primitive.
-; This routine is NOT wired into DriverEntry or any IOCTL.
-; The caller must establish EFER.SVME and VM_HSAVE_PA on this exact CPU,
-; provide a validated VMCB, and own a complete VMEXIT recovery path.
+; Not called by DriverEntry or an IOCTL. The caller must first establish
+; EFER.SVME and VM_HSAVE_PA on this exact processor, and provide a fully
+; validated VMCB plus a recoverable Guest/Host transition.
 ;
 ; Windows x64 ABI: RCX = physical address of a 4-KiB-aligned VMCB.
-; Preserve all Windows x64 nonvolatile GPRs across the guest interval.
-; Guest GPR state is intentionally minimal for the current VMMCALL smoke test.
+;
+; Preserve every general-purpose register across the Guest interval. SVM
+; saves the architectural Host control state in the HSAVE page, but software
+; must not assume that arbitrary Guest code leaves Host GPRs untouched.
+; This routine deliberately does not enable SVME, write HSAVE, change IRQL,
+; mask interrupts, or interpret the VMEXIT reason.
 
 .code
 PUBLIC SvmVmrunRaw
 
 SvmVmrunRaw PROC
+    ; Save caller GPR state before using RAX for the VMCB physical address.
+    push    rax
+    push    rcx
+    push    rdx
     push    rbx
     push    rbp
     push    rsi
     push    rdi
+    push    r8
+    push    r9
+    push    r10
+    push    r11
     push    r12
     push    r13
     push    r14
     push    r15
 
+    ; RCX remains the first-argument VMCB physical address.
     mov     rax, rcx
     db      0Fh, 01h, 0D8h       ; VMRUN RAX
 
+    ; Restore in strict reverse order. No calls are made while the stack
+    ; contains this save frame, so the Windows x64 shadow-space ABI is intact.
     pop     r15
     pop     r14
     pop     r13
     pop     r12
+    pop     r11
+    pop     r10
+    pop     r9
+    pop     r8
     pop     rdi
     pop     rsi
     pop     rbp
     pop     rbx
+    pop     rdx
+    pop     rcx
+    pop     rax
     ret
 SvmVmrunRaw ENDP
 
