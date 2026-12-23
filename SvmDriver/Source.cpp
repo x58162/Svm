@@ -803,6 +803,10 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         g_ProcessorContextCount != g_SvmStatus.ProcessorCount)
         return STATUS_DEVICE_NOT_READY;
 
+    if (!g_SvmStatus.Cpu[0].NptSupported ||
+        !g_SvmStatus.Cpu[0].NripsSupported)
+        return STATUS_NOT_SUPPORTED;
+
     PSVM_PROCESSOR_CONTEXT context = &g_ProcessorContexts[0];
     if (!context->AffinityVerified || !context->SvmAllowed ||
         !context->VmcbVerified || !context->NptConnected ||
