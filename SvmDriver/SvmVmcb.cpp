@@ -226,7 +226,8 @@ SvmVmcbPrepareGuestStateTemplate(
     state->Cr4 = (1ULL << 5);         // PAE required for long mode
     state->Efer = (1ULL << 8) |       // LME
                   (1ULL << 10) |      // LMA (candidate state)
-                  (1ULL << 11);       // NXE; SVME intentionally clear
+                  (1ULL << 11) |      // NXE
+                  (1ULL << 12);       // SVME required for a valid SVM guest state
     state->Dr6 = 0xFFFF0FF0ULL;       // Architectural reset value.
     state->Dr7 = 0x400ULL;            // Fixed bit 10 must be set.
     state->Pat = 0x0007040600070406ULL; // Architectural default PAT.
@@ -268,9 +269,8 @@ SvmVmcbPrepareGuestStateTemplate(
     if ((state->Cr0 & ((1ULL << 0) | (1ULL << 31))) !=
             ((1ULL << 0) | (1ULL << 31)) ||
         (state->Cr4 & (1ULL << 5)) == 0 ||
-        (state->Efer & ((1ULL << 8) | (1ULL << 10))) !=
-            ((1ULL << 8) | (1ULL << 10)) ||
-        (state->Efer & (1ULL << 12)) != 0 ||
+        (state->Efer & ((1ULL << 8) | (1ULL << 10) | (1ULL << 12))) !=
+            ((1ULL << 8) | (1ULL << 10) | (1ULL << 12)) ||
         state->Cr3 != GuestCr3 || state->Rip != GuestRip ||
         state->Rsp != GuestRsp || state->Rflags != 0x2 ||
         state->Cs.Selector != 0x08 || state->Ss.Selector != 0x10)
@@ -387,7 +387,9 @@ SvmVmcbConfigureInterceptionPolicy(
     const ULONG requiredMisc1 = SVM_VMCB_INTERCEPT_INTR_MISC1 |
         SVM_VMCB_INTERCEPT_NMI_MISC1 | SVM_VMCB_INTERCEPT_HLT_MISC1 |
         SVM_VMCB_INTERCEPT_IOIO_MISC1 | SVM_VMCB_INTERCEPT_MSR_MISC1;
-    const ULONG requiredMisc2 = SVM_VMCB_INTERCEPT_VMMCALL_MISC2;
+    // AMD requires VMRUN to be intercepted in a valid VMCB.
+    const ULONG requiredMisc2 = SVM_VMCB_INTERCEPT_VMRUN_MISC2 |
+        SVM_VMCB_INTERCEPT_VMMCALL_MISC2;
     // The first four masks are 16-bit CR/DR fields; exception and misc
     // intercepts are 32-bit fields at their architectural byte offsets.
     Vmcb->Control.InterceptExceptions = SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS;
@@ -404,7 +406,7 @@ SvmVmcbConfigureInterceptionPolicy(
         Vmcb->Control.VmcbCleanBits != 0)
         return STATUS_DATA_ERROR;
 
-    SVM_DETAIL("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL Exceptions=ALL INTR/NMI/HLT/IOIO/MSR(Misc1)=ON VMMCALL(Misc2)=ON\n",
+    SVM_DETAIL("[SVM] VMCB policy initialized: ASID=1/%lu TLBControl=FLUSH_ALL Exceptions=ALL INTR/NMI/HLT/IOIO/MSR(Misc1)=ON VMRUN/VMMCALL(Misc2)=ON\n",
         MaxAsid);
     return STATUS_SUCCESS;
 }
