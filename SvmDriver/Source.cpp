@@ -275,6 +275,7 @@ static NTSTATUS ValidatePreparedGuestState(
         state->Pat == 0x0007040600070406ULL &&
         (state->Cr3 & (SVM_GUEST_PAGE_SIZE - 1)) == 0 &&
         state->Cr3 == Context->GuestMemory.GuestCr3 &&
+        state->Cr2 == 0 &&
         SvmIsCanonicalGuestAddress(state->Rip) &&
         SvmIsCanonicalGuestAddress(state->Rsp) &&
         state->Rip == Context->GuestMemory.GuestCodeGva &&
