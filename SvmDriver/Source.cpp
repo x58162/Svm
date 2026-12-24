@@ -984,7 +984,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
             recoveryException = GetExceptionCode();
         }
     }
-    __writecr2(hostCr2);
+    SvmWriteCr2Raw(hostCr2);
 
     // VMRUN returns to the host on every handled VMEXIT. Restore each MSR
     // independently so a fault restoring one does not skip the other. Always
