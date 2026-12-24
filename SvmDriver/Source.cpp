@@ -937,30 +937,54 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 
     BOOLEAN hsaveWritten = FALSE;
     BOOLEAN eferWritten = FALSE;
+    BOOLEAN hostStateSaved = FALSE;
+    BOOLEAN guestStateLoadAttempted = FALSE;
+    BOOLEAN hostStateRestored = FALSE;
+    const ULONG64 hostCr2 = __readcr2();
     NTSTATUS entryException = STATUS_SUCCESS;
+    NTSTATUS recoveryException = STATUS_SUCCESS;
     KIRQL oldIrql = PASSIVE_LEVEL;
 
-    DbgPrint("[SVM][VMRUN] Pre-entry checks passed; requesting single-CPU VMRUN on G%u:N%u\n",
+    DbgPrint("[SVM][VMRUN] Pre-entry checks passed; requesting single-CPU VMRUN on G%u:N%u\\n",
         context->ProcessorNumber.Group, context->ProcessorNumber.Number);
 
-    // DISPATCH_LEVEL prevents this thread from being scheduled away while
-    // the per-CPU SVM MSRs are temporarily changed. Do not raise to HIGH_LEVEL:
-    // synchronous host exceptions must retain a viable kernel dispatch path.
     KeRaiseIrql(DISPATCH_LEVEL, &oldIrql);
     __try
     {
-        __writemsr(0xC0010117, hsavePa); // VM_HSAVE_PA must be set before SVME.
+        __writemsr(0xC0010117, hsavePa);
         hsaveWritten = TRUE;
         __writemsr(0xC0000080, originalEfer | (1ULL << 12));
         eferWritten = TRUE;
         KeMemoryBarrier();
-        SvmVmrunRaw(vmcbPa, hostStateVmcbPa);
+
+        SvmVmsaveRaw(hostStateVmcbPa);
+        hostStateSaved = TRUE;
+        guestStateLoadAttempted = TRUE;
+        SvmVmloadRaw(vmcbPa);
+        SvmVmrunInstructionRaw(vmcbPa);
+        SvmVmsaveRaw(vmcbPa);
+        SvmVmloadRaw(hostStateVmcbPa);
+        hostStateRestored = TRUE;
         KeMemoryBarrier();
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
         entryException = GetExceptionCode();
     }
+
+    if (hostStateSaved && guestStateLoadAttempted && !hostStateRestored)
+    {
+        __try
+        {
+            SvmVmloadRaw(hostStateVmcbPa);
+            hostStateRestored = TRUE;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            recoveryException = GetExceptionCode();
+        }
+    }
+    __writecr2(hostCr2);
 
     // VMRUN returns to the host on every handled VMEXIT. Restore each MSR
     // independently so a fault restoring one does not skip the other. Always
@@ -1013,6 +1037,11 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     {
         DbgPrint("[SVM][VMRUN] Host MSR restore raised exception: 0x%08X\n", restoreException);
         return restoreException;
+    }
+    if (!NT_SUCCESS(recoveryException))
+    {
+        DbgPrint("[SVM][VMRUN] Host VMLOAD recovery failed: 0x%08X\\n", recoveryException);
+        return recoveryException;
     }
     if (!NT_SUCCESS(entryException))
     {
