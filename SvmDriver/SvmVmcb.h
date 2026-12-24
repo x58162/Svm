@@ -322,6 +322,7 @@ SvmVmcbFree(
 // Raw AMD64 VMRUN primitive. Invoked only by the opt-in single-CPU smoke-test
 // IOCTL after per-CPU SVME/VM_HSAVE_PA setup and VMCB pre-entry validation.
 #if defined(_M_AMD64)
+extern "C" VOID SvmWriteCr2Raw(_In_ ULONG64 Value);
 extern "C" VOID SvmVmsaveRaw(_In_ ULONG64 VmcbPhysicalAddress);
 extern "C" VOID SvmVmloadRaw(_In_ ULONG64 VmcbPhysicalAddress);
 extern "C" VOID SvmVmrunInstructionRaw(_In_ ULONG64 VmcbPhysicalAddress);
