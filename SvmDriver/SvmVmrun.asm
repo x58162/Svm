@@ -1,5 +1,5 @@
 ; AMD64 raw SVM entry primitive.
-; Windows x64 ABI: RCX = physical address of a 4-KiB-aligned VMCB.
+; Windows x64 ABI: RCX = Guest VMCB PA, RDX = Host State VMCB PA.
 ;
 ; This routine preserves all Windows x64 nonvolatile GPRs and emits unwind
 ; metadata. The unwind metadata matters because the caller surrounds VMRUN
@@ -9,6 +9,7 @@
 ;
 ; Volatile GPRs may be clobbered, as permitted by the Windows x64 ABI.
 ; The caller owns EFER.SVME, VM_HSAVE_PA, CPU affinity, IRQL and VMCB setup.
+; Host/Guest VMLOAD state is exchanged here; VMRUN still performs the core switch.
 
 .code
 PUBLIC SvmVmrunRaw
@@ -30,23 +31,37 @@ SvmVmrunRaw PROC FRAME
     .pushreg r14
     push    r15
     .pushreg r15
-    sub     rsp, 8
-    .allocstack 8
+    sub     rsp, 24
+    .allocstack 24
     .endprolog
 
-    ; VMRUN does not save/restore host CR2. Preserve it in the host stack
-    ; because the guest VMCB supplies its own CR2 value.
+    ; Keep both physical addresses and host CR2 in nonvolatile stack locals.
+    mov     qword ptr [rsp+8], rcx
+    mov     qword ptr [rsp+16], rdx
     mov     r10, cr2
     mov     qword ptr [rsp], r10
 
-    ; VMRUN takes the physical VMCB address in RAX.
-    mov     rax, rcx
+    ; Save the host's additional state (FS/GS/TR/LDTR and selected MSRs),
+    ; then load the corresponding guest state before VMRUN.
+    mov     rax, qword ptr [rsp+16]
+    db      0Fh, 01h, 0DBh       ; VMSAVE RAX (Host State VMCB)
+    mov     rax, qword ptr [rsp+8]
+    db      0Fh, 01h, 0DAh       ; VMLOAD RAX (Guest VMCB)
+
+    ; VMRUN takes the guest VMCB physical address in RAX.
+    mov     rax, qword ptr [rsp+8]
     db      0Fh, 01h, 0D8h       ; VMRUN RAX
 
-    ; Restore host CR2 immediately after VMEXIT, before touching other state.
+    ; On VMEXIT, capture the guest's additional state, then restore the host's.
+    mov     rax, qword ptr [rsp+8]
+    db      0Fh, 01h, 0DBh       ; VMSAVE RAX (Guest VMCB)
+    mov     rax, qword ptr [rsp+16]
+    db      0Fh, 01h, 0DAh       ; VMLOAD RAX (Host State VMCB)
+
+    ; Restore host CR2 before returning to C++.
     mov     r10, qword ptr [rsp]
     mov     cr2, r10
-    add     rsp, 8
+    add     rsp, 24
 
     pop     r15
     pop     r14
