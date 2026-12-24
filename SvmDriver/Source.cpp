@@ -348,7 +348,7 @@ static NTSTATUS SvmCollectContextResources(
     )
 {
     if (Context == nullptr || Ranges == nullptr ||
-        !Context->AffinityVerified || !Context->VmcbVerified ||
+        !Context->AffinityVerified || !Context->VmcbVerified || !Context->HostStateVmcbVerified ||
         !Context->Npt.Verified || !Context->NptConnected ||
         !Context->GuestMemory.Verified ||
         Context->Vmcb == nullptr || Context->HostStateVmcb == nullptr || Context->Hsave == nullptr ||
