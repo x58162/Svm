@@ -325,7 +325,8 @@ SvmVmcbFree(
 extern "C"
 VOID
 SvmVmrunRaw(
-    _In_ ULONG64 VmcbPhysicalAddress
+    _In_ ULONG64 GuestVmcbPhysicalAddress,
+    _In_ ULONG64 HostStateVmcbPhysicalAddress
     );
 #endif
 
