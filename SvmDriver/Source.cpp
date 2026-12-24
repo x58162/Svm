@@ -14,6 +14,12 @@
 #pragma intrinsic(__readmsr)
 #pragma intrinsic(__writemsr)
 
+#ifndef SVM_ENABLE_EXPERIMENTAL_VMRUN
+// Keep hardware guest entry disabled by default after the unexpected Guest reset.
+// Re-enable only after the VMCB/host-state transition has passed dedicated review.
+#define SVM_ENABLE_EXPERIMENTAL_VMRUN 0
+#endif
+
 static PDEVICE_OBJECT g_DeviceObject = nullptr;
 static SVM_STATUS g_SvmStatus = {};
 
@@ -830,6 +836,13 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 {
 #if !defined(_M_AMD64)
     return STATUS_NOT_SUPPORTED;
+#elif !SVM_ENABLE_EXPERIMENTAL_VMRUN
+    // Fail closed: the previous opt-in hardware entry caused an unexpected
+    // Guest reset. Keep the IOCTL and all preparation diagnostics available,
+    // but do not touch EFER.SVME, VM_HSAVE_PA, VMLOAD, VMSAVE, or VMRUN until
+    // the host/guest transition has been independently validated.
+    DbgPrint("[SVM][VMRUN] BLOCKED: experimental VMRUN is disabled by the safety gate; no SVM MSRs or SVM instructions were touched.\n");
+    return STATUS_NOT_SUPPORTED;
 #else
     if (KeGetCurrentIrql() != PASSIVE_LEVEL ||
         g_ProcessorContextCount == 0 ||
@@ -1078,7 +1091,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         SVM_GUEST_VMMCALL_SIGNATURE,
         (unsigned long long)guestNextRip);
     return STATUS_SUCCESS;
-#endif
+#endif // SVM_ENABLE_EXPERIMENTAL_VMRUN
 }
 
 // ============================================================
