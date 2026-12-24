@@ -271,11 +271,12 @@ static NTSTATUS ValidatePreparedGuestState(
     const ULONG64 requiredCr0 = (1ULL << 0) | (1ULL << 1) |
         (1ULL << 4) | (1ULL << 5) | (1ULL << 16) | (1ULL << 18) | (1ULL << 31);
     const ULONG64 requiredCr4 = (1ULL << 5);
-    const ULONG64 requiredEfer = (1ULL << 8) | (1ULL << 10) | (1ULL << 11);
+    const ULONG64 requiredEfer = (1ULL << 8) | (1ULL << 10) | (1ULL << 11) | (1ULL << 12);
     const ULONG requiredMisc1 = SVM_VMCB_INTERCEPT_INTR_MISC1 |
         SVM_VMCB_INTERCEPT_NMI_MISC1 | SVM_VMCB_INTERCEPT_HLT_MISC1 |
         SVM_VMCB_INTERCEPT_IOIO_MISC1 | SVM_VMCB_INTERCEPT_MSR_MISC1;
-    const ULONG requiredMisc2 = SVM_VMCB_INTERCEPT_VMMCALL_MISC2;
+    const ULONG requiredMisc2 = SVM_VMCB_INTERCEPT_VMRUN_MISC2 |
+        SVM_VMCB_INTERCEPT_VMMCALL_MISC2;
 
     const BOOLEAN valid =
         Context->GuestMemory.GuestPayloadVerified &&
@@ -285,7 +286,6 @@ static NTSTATUS ValidatePreparedGuestState(
         (state->Cr0 & requiredCr0) == requiredCr0 &&
         (state->Cr4 & requiredCr4) == requiredCr4 &&
         (state->Efer & requiredEfer) == requiredEfer &&
-        (state->Efer & (1ULL << 12)) == 0 &&
         state->Dr6 == 0xFFFF0FF0ULL &&
         state->Dr7 == 0x400ULL &&
         state->Pat == 0x0007040600070406ULL &&
@@ -338,7 +338,7 @@ static NTSTATUS ValidatePreparedGuestState(
         return STATUS_DATA_ERROR;
     }
 
-    SVM_DETAIL("[SVM][GUEST] Final state PASS: CR0/CR3/CR4/EFER/RIP/RSP/segments/GDTR/TR/IDTR; payload+VMMCALL/HLT intercepts PASS; software-only, not VMRUN validation\n");
+    SVM_DETAIL("[SVM][GUEST] Final state PASS: CR0/CR3/CR4/EFER/RIP/RSP/segments/GDTR/TR/IDTR; payload+VMRUN/VMMCALL/HLT intercepts PASS; software-only, not VMRUN validation\n");
     return STATUS_SUCCESS;
 }
 
