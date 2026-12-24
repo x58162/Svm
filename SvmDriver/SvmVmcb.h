@@ -49,7 +49,7 @@ typedef struct _SVM_VMCB_CONTROL_AREA
     ULONG InterceptExceptions;          // 0x008
     ULONG InterceptMisc1;               // 0x00C
     ULONG InterceptMisc2;               // 0x010
-    UCHAR Reserved014[0x2C];            // 0x014 - 0x03F
+    UCHAR Reserved014[0x28];            // 0x014 - 0x03B
     USHORT PauseFilterThreshold;        // 0x03C
     USHORT PauseFilterCount;            // 0x03E
 
