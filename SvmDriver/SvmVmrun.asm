@@ -2,9 +2,15 @@
 ; C++ tracks transition state and restores host VMLOAD state on exceptions.
 
 .code
+PUBLIC SvmWriteCr2Raw
 PUBLIC SvmVmsaveRaw
 PUBLIC SvmVmloadRaw
 PUBLIC SvmVmrunInstructionRaw
+
+SvmWriteCr2Raw PROC
+    mov     cr2, rcx
+    ret
+SvmWriteCr2Raw ENDP
 
 SvmVmsaveRaw PROC
     mov     rax, rcx
