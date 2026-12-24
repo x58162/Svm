@@ -26,6 +26,9 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     PSVM_VMCB Vmcb;
     PHYSICAL_ADDRESS VmcbPhysicalAddress;
     BOOLEAN VmcbVerified;
+    PSVM_VMCB HostStateVmcb;
+    PHYSICAL_ADDRESS HostStateVmcbPhysicalAddress;
+    BOOLEAN HostStateVmcbVerified;
     PVOID Hsave;
     PHYSICAL_ADDRESS HsavePhysicalAddress;
     PVOID Iopm;
@@ -59,6 +62,13 @@ static VOID FreeProcessorContexts()
         PSVM_PROCESSOR_CONTEXT context = &g_ProcessorContexts[i];
         SvmGuestMemoryFree(&context->GuestMemory);
         SvmNptFree(&context->Npt);
+        if (context->HostStateVmcb != nullptr)
+        {
+            SvmVmcbFree(context->HostStateVmcb);
+            context->HostStateVmcb = nullptr;
+            context->HostStateVmcbPhysicalAddress.QuadPart = 0;
+        }
+        context->HostStateVmcbVerified = FALSE;
         if (context->Hsave != nullptr)
         {
             SvmHsaveFree(context->Hsave);
@@ -334,14 +344,14 @@ typedef struct _SVM_RESOURCE_RANGE
 
 static NTSTATUS SvmCollectContextResources(
     _In_ const SVM_PROCESSOR_CONTEXT* Context,
-    _Out_writes_(15) SVM_RESOURCE_RANGE* Ranges
+    _Out_writes_(16) SVM_RESOURCE_RANGE* Ranges
     )
 {
     if (Context == nullptr || Ranges == nullptr ||
         !Context->AffinityVerified || !Context->VmcbVerified ||
         !Context->Npt.Verified || !Context->NptConnected ||
         !Context->GuestMemory.Verified ||
-        Context->Vmcb == nullptr || Context->Hsave == nullptr ||
+        Context->Vmcb == nullptr || Context->HostStateVmcb == nullptr || Context->Hsave == nullptr ||
         Context->Iopm == nullptr || Context->Msrpm == nullptr ||
         Context->Npt.Pml4 == nullptr || Context->Npt.Pdpt == nullptr ||
         Context->Npt.Pd == nullptr || Context->Npt.Pt == nullptr ||
@@ -351,16 +361,17 @@ static NTSTATUS SvmCollectContextResources(
         Context->GuestMemory.IdtPage == nullptr)
         return STATUS_INVALID_PARAMETER;
 
-    PVOID addresses[15] = {
-        Context->Vmcb, Context->Hsave, Context->Iopm, Context->Msrpm,
+    PVOID addresses[16] = {
+        Context->Vmcb, Context->HostStateVmcb, Context->Hsave, Context->Iopm, Context->Msrpm,
         Context->Npt.Pml4, Context->Npt.Pdpt, Context->Npt.Pd, Context->Npt.Pt,
         Context->GuestMemory.Pml4, Context->GuestMemory.Pdpt,
         Context->GuestMemory.Pd, Context->GuestMemory.Pt,
         Context->GuestMemory.CodePage, Context->GuestMemory.StackPage,
         Context->GuestMemory.IdtPage
     };
-    ULONG64 expectedPa[15] = {
+    ULONG64 expectedPa[16] = {
         (ULONG64)Context->VmcbPhysicalAddress.QuadPart,
+        (ULONG64)Context->HostStateVmcbPhysicalAddress.QuadPart,
         (ULONG64)Context->HsavePhysicalAddress.QuadPart,
         (ULONG64)Context->IopmPhysicalAddress.QuadPart,
         (ULONG64)Context->MsrpmPhysicalAddress.QuadPart,
@@ -376,8 +387,8 @@ static NTSTATUS SvmCollectContextResources(
         (ULONG64)Context->GuestMemory.StackHostPa.QuadPart,
         (ULONG64)Context->GuestMemory.IdtHostPa.QuadPart
     };
-    SIZE_T sizes[15] = {
-        0x1000, 0x1000, SVM_IOPM_SIZE, SVM_MSRPM_SIZE,
+    SIZE_T sizes[16] = {
+        0x1000, 0x1000, 0x1000, SVM_IOPM_SIZE, SVM_MSRPM_SIZE,
         0x1000, 0x1000, 0x1000, 0x1000,
         0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000
     };
@@ -398,8 +409,8 @@ static NTSTATUS SvmCollectContextResources(
 
 static NTSTATUS SvmVerifyAllProcessorResourceRanges(ULONG ProcessorCount)
 {
-    SVM_RESOURCE_RANGE current[15] = {};
-    SVM_RESOURCE_RANGE previous[15] = {};
+    SVM_RESOURCE_RANGE current[16] = {};
+    SVM_RESOURCE_RANGE previous[16] = {};
 
     if (ProcessorCount == 0 || ProcessorCount > SVM_MAX_PROCESSORS ||
         g_ProcessorContextCount != ProcessorCount)
@@ -417,9 +428,9 @@ static NTSTATUS SvmVerifyAllProcessorResourceRanges(ULONG ProcessorCount)
             if (!NT_SUCCESS(status))
                 return status;
 
-            for (ULONG a = 0; a < 15; ++a)
+            for (ULONG a = 0; a < 16; ++a)
             {
-                for (ULONG b = (j == i ? a + 1 : 0); b < 15; ++b)
+                for (ULONG b = (j == i ? a + 1 : 0); b < 16; ++b)
                 {
                     const ULONG64 aEnd = current[a].Base + current[a].Size;
                     const ULONG64 bEnd = previous[b].Base + previous[b].Size;
@@ -430,7 +441,7 @@ static NTSTATUS SvmVerifyAllProcessorResourceRanges(ULONG ProcessorCount)
         }
     }
 
-    SVM_TRACE("[SVM] Resource integrity: %lu/%lu CPU contexts; 15 ranges per CPU aligned, physically consistent and non-overlapping\n",
+    SVM_TRACE("[SVM] Resource integrity: %lu/%lu CPU contexts; 16 ranges per CPU aligned, physically consistent and non-overlapping\n",
         ProcessorCount, ProcessorCount);
     return STATUS_SUCCESS;
 }
@@ -514,6 +525,25 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
         context->VmcbVerified = TRUE;
+
+        status = SvmVmcbAllocate(&context->HostStateVmcb, &context->HostStateVmcbPhysicalAddress);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM] Host State VMCB allocation failed for CPU index %lu: 0x%08X\n", i, status);
+            FreeProcessorContexts();
+            return status;
+        }
+        context->HostStateVmcbVerified =
+            context->HostStateVmcb != nullptr &&
+            (((ULONG_PTR)context->HostStateVmcb & (SVM_VMCB_PAGE_ALIGN - 1)) == 0) &&
+            (((ULONG64)context->HostStateVmcbPhysicalAddress.QuadPart & (SVM_VMCB_PAGE_ALIGN - 1)) == 0) &&
+            MmGetPhysicalAddress(context->HostStateVmcb).QuadPart == context->HostStateVmcbPhysicalAddress.QuadPart;
+        if (!context->HostStateVmcbVerified)
+        {
+            DbgPrint("[SVM] Host State VMCB verification failed for CPU index %lu\n", i);
+            FreeProcessorContexts();
+            return STATUS_DATA_ERROR;
+        }
 
         status = SvmHsaveAllocate(&context->Hsave, &context->HsavePhysicalAddress);
         if (!NT_SUCCESS(status))
@@ -812,9 +842,9 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 
     PSVM_PROCESSOR_CONTEXT context = &g_ProcessorContexts[0];
     if (!context->AffinityVerified || !context->SvmAllowed ||
-        !context->VmcbVerified || !context->NptConnected ||
+        !context->VmcbVerified || !context->HostStateVmcbVerified || !context->NptConnected ||
         !context->GuestMemory.Verified || context->Vmcb == nullptr ||
-        context->Hsave == nullptr)
+        context->Hsave == nullptr || context->HostStateVmcb == nullptr)
         return STATUS_INVALID_DEVICE_STATE;
     if (context->VmrunExecuted)
         return STATUS_DEVICE_BUSY;
