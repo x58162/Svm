@@ -912,11 +912,13 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     }
 
     const ULONG64 vmcbPa = (ULONG64)context->VmcbPhysicalAddress.QuadPart;
+    const ULONG64 hostStateVmcbPa = (ULONG64)context->HostStateVmcbPhysicalAddress.QuadPart;
     const ULONG64 hsavePa = (ULONG64)context->HsavePhysicalAddress.QuadPart;
-    if (vmcbPa == 0 || hsavePa == 0 ||
+    if (vmcbPa == 0 || hostStateVmcbPa == 0 || hsavePa == 0 ||
         (vmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        (hostStateVmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
         (hsavePa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
-        vmcbPa == hsavePa)
+        vmcbPa == hsavePa || vmcbPa == hostStateVmcbPa || hsavePa == hostStateVmcbPa)
     {
         KeRevertToUserGroupAffinityThread(&previousAffinity);
         return STATUS_DATATYPE_MISALIGNMENT;
@@ -952,7 +954,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         __writemsr(0xC0000080, originalEfer | (1ULL << 12));
         eferWritten = TRUE;
         KeMemoryBarrier();
-        SvmVmrunRaw(vmcbPa);
+        SvmVmrunRaw(vmcbPa, hostStateVmcbPa);
         KeMemoryBarrier();
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
