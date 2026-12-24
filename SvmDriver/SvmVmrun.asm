@@ -30,11 +30,23 @@ SvmVmrunRaw PROC FRAME
     .pushreg r14
     push    r15
     .pushreg r15
+    sub     rsp, 8
+    .allocstack 8
     .endprolog
+
+    ; VMRUN does not save/restore host CR2. Preserve it in the host stack
+    ; because the guest VMCB supplies its own CR2 value.
+    mov     r10, cr2
+    mov     qword ptr [rsp], r10
 
     ; VMRUN takes the physical VMCB address in RAX.
     mov     rax, rcx
     db      0Fh, 01h, 0D8h       ; VMRUN RAX
+
+    ; Restore host CR2 immediately after VMEXIT, before touching other state.
+    mov     r10, qword ptr [rsp]
+    mov     cr2, r10
+    add     rsp, 8
 
     pop     r15
     pop     r14
