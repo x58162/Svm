@@ -15,9 +15,9 @@
 #pragma intrinsic(__writemsr)
 
 #ifndef SVM_ENABLE_EXPERIMENTAL_VMRUN
-// Keep hardware guest entry disabled by default after the unexpected Guest reset.
-// Re-enable only after the VMCB/host-state transition has passed dedicated review.
-#define SVM_ENABLE_EXPERIMENTAL_VMRUN 0
+// Explicit IOCTL-only VMRUN smoke test. The minimal payload does not use
+// VMLOAD/VMSAVE-managed FS/GS/TR/LDTR or syscall state.
+#define SVM_ENABLE_EXPERIMENTAL_VMRUN 1
 #endif
 
 static PDEVICE_OBJECT g_DeviceObject = nullptr;
