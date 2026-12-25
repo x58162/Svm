@@ -15,9 +15,11 @@
 #pragma intrinsic(__writemsr)
 
 #ifndef SVM_ENABLE_EXPERIMENTAL_VMRUN
-// Explicit IOCTL-only VMRUN smoke test. The minimal payload does not use
-// VMLOAD/VMSAVE-managed FS/GS/TR/LDTR or syscall state.
-#define SVM_ENABLE_EXPERIMENTAL_VMRUN 1
+// Fail closed by default. Software VMCB/NPT consistency checks are not a
+// hardware-entry validation, and the previous experimental VMRUN attempt
+// destabilized the guest VM. Re-enable only after the host/guest transition,
+// exception path, and all architectural VMCB fields have been audited.
+#define SVM_ENABLE_EXPERIMENTAL_VMRUN 0
 #endif
 
 static PDEVICE_OBJECT g_DeviceObject = nullptr;
