@@ -965,9 +965,24 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     {
         __writemsr(0xC0010117, hsavePa);
         hsaveWritten = TRUE;
+        if (__readmsr(0xC0010117) != hsavePa)
+            ExRaiseStatus(STATUS_DATA_ERROR);
+
         __writemsr(0xC0000080, originalEfer | (1ULL << 12));
         eferWritten = TRUE;
         KeMemoryBarrier();
+
+        // Do not execute VMRUN unless both SVM MSR writes are observable
+        // on the same pinned logical processor immediately before entry.
+        PROCESSOR_NUMBER entryProcessor = {};
+        KeGetCurrentProcessorNumberEx(&entryProcessor);
+        if (entryProcessor.Group != context->ProcessorNumber.Group ||
+            entryProcessor.Number != context->ProcessorNumber.Number ||
+            (__readmsr(0xC0000080) & (1ULL << 12)) == 0 ||
+            __readmsr(0xC0010117) != hsavePa)
+        {
+            ExRaiseStatus(STATUS_DEVICE_NOT_READY);
+        }
 
         SvmVmrunInstructionRaw(vmcbPa);
     }
