@@ -980,23 +980,27 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     // instruction returns, before any pageable or general kernel code runs.
     SvmWriteCr2Raw(hostCr2);
 
+    // Restore VM_HSAVE_PA while EFER.SVME is still enabled. Only after
+    // the per-CPU host-save pointer has been put back do we clear SVME by
+    // restoring the original EFER value. Reversing this order can fault on
+    // the VM_HSAVE_PA WRMSR after SVM has been disabled.
     NTSTATUS restoreException = STATUS_SUCCESS;
-    if (eferWritten)
+    if (hsaveWritten)
     {
         __try
         {
-            __writemsr(0xC0000080, originalEfer);
+            __writemsr(0xC0010117, originalHsavePa);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
             restoreException = GetExceptionCode();
         }
     }
-    if (hsaveWritten)
+    if (eferWritten)
     {
         __try
         {
-            __writemsr(0xC0010117, originalHsavePa);
+            __writemsr(0xC0000080, originalEfer);
         }
         __except (EXCEPTION_EXECUTE_HANDLER)
         {
