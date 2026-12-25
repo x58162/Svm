@@ -837,10 +837,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 #if !defined(_M_AMD64)
     return STATUS_NOT_SUPPORTED;
 #elif !SVM_ENABLE_EXPERIMENTAL_VMRUN
-    // Fail closed: the previous opt-in hardware entry caused an unexpected
-    // Guest reset. Keep the IOCTL and all preparation diagnostics available,
-    // but do not touch EFER.SVME, VM_HSAVE_PA, VMLOAD, VMSAVE, or VMRUN until
-    // the host/guest transition has been independently validated.
+    // Fail closed until the updated driver has been built and reviewed.
     DbgPrint("[SVM][VMRUN] BLOCKED: experimental VMRUN is disabled by the safety gate; no SVM MSRs or SVM instructions were touched.\n");
     return STATUS_NOT_SUPPORTED;
 #else
@@ -855,9 +852,9 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 
     PSVM_PROCESSOR_CONTEXT context = &g_ProcessorContexts[0];
     if (!context->AffinityVerified || !context->SvmAllowed ||
-        !context->VmcbVerified || !context->HostStateVmcbVerified || !context->NptConnected ||
+        !context->VmcbVerified || !context->NptConnected ||
         !context->GuestMemory.Verified || context->Vmcb == nullptr ||
-        context->Hsave == nullptr || context->HostStateVmcb == nullptr)
+        context->Hsave == nullptr)
         return STATUS_INVALID_DEVICE_STATE;
     if (context->VmrunExecuted)
         return STATUS_DEVICE_BUSY;
@@ -892,8 +889,8 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return STATUS_UNSUCCESSFUL;
     }
 
-    // Re-read the MSRs on the actual target CPU. If another SVM owner has
-    // already enabled SVME, do not overwrite its HSAVE pointer.
+    // Read the SVM MSRs on the pinned target CPU. Never replace an active
+    // SVM owner's HSAVE pointer or inherit an already-enabled SVME context.
     ULONG64 originalEfer = 0;
     ULONG64 originalHsavePa = 0;
     ULONG64 vmCr = 0;
@@ -925,19 +922,23 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     }
 
     const ULONG64 vmcbPa = (ULONG64)context->VmcbPhysicalAddress.QuadPart;
-    const ULONG64 hostStateVmcbPa = (ULONG64)context->HostStateVmcbPhysicalAddress.QuadPart;
     const ULONG64 hsavePa = (ULONG64)context->HsavePhysicalAddress.QuadPart;
-    if (vmcbPa == 0 || hostStateVmcbPa == 0 || hsavePa == 0 ||
+    if (vmcbPa == 0 || hsavePa == 0 ||
         (vmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
-        (hostStateVmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
         (hsavePa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
-        vmcbPa == hsavePa || vmcbPa == hostStateVmcbPa || hsavePa == hostStateVmcbPa)
+        vmcbPa == hsavePa)
     {
         KeRevertToUserGroupAffinityThread(&previousAffinity);
         return STATUS_DATATYPE_MISALIGNMENT;
     }
 
-    // Clear stale exit metadata and re-arm the guest entry state.
+    // The smoke guest executes only MOV EAX,imm32; VMMCALL. VMRUN itself
+    // switches the architectural state in the VMCB and restores the host
+    // state on VMEXIT. It does not need VMLOAD/VMSAVE: those instructions
+    // switch FS/GS/TR/LDTR and syscall MSRs, none of which this payload uses.
+    // In particular, do not load the guest's null FS/GS into the live Windows
+    // kernel context; an interrupt in that window could break GS-based KPCR
+    // access. Leave all VMLOAD/VMSAVE-managed host state untouched.
     context->Vmcb->Control.ExitCode = 0;
     context->Vmcb->Control.ExitInfo1 = 0;
     context->Vmcb->Control.ExitInfo2 = 0;
@@ -950,15 +951,11 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 
     BOOLEAN hsaveWritten = FALSE;
     BOOLEAN eferWritten = FALSE;
-    BOOLEAN hostStateSaved = FALSE;
-    BOOLEAN guestStateLoadAttempted = FALSE;
-    BOOLEAN hostStateRestored = FALSE;
     const ULONG64 hostCr2 = __readcr2();
     NTSTATUS entryException = STATUS_SUCCESS;
-    NTSTATUS recoveryException = STATUS_SUCCESS;
     KIRQL oldIrql = PASSIVE_LEVEL;
 
-    DbgPrint("[SVM][VMRUN] Pre-entry checks passed; requesting single-CPU VMRUN on G%u:N%u\\n",
+    DbgPrint("[SVM][VMRUN] Pre-entry checks passed; requesting single-CPU VMRUN on G%u:N%u\n",
         context->ProcessorNumber.Group, context->ProcessorNumber.Number);
 
     KeRaiseIrql(DISPATCH_LEVEL, &oldIrql);
@@ -970,38 +967,17 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         eferWritten = TRUE;
         KeMemoryBarrier();
 
-        SvmVmsaveRaw(hostStateVmcbPa);
-        hostStateSaved = TRUE;
-        guestStateLoadAttempted = TRUE;
-        SvmVmloadRaw(vmcbPa);
         SvmVmrunInstructionRaw(vmcbPa);
-        SvmVmsaveRaw(vmcbPa);
-        SvmVmloadRaw(hostStateVmcbPa);
-        hostStateRestored = TRUE;
-        KeMemoryBarrier();
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
         entryException = GetExceptionCode();
     }
 
-    if (hostStateSaved && guestStateLoadAttempted && !hostStateRestored)
-    {
-        __try
-        {
-            SvmVmloadRaw(hostStateVmcbPa);
-            hostStateRestored = TRUE;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            recoveryException = GetExceptionCode();
-        }
-    }
+    // VMRUN does not save/restore host CR2. Restore it immediately after the
+    // instruction returns, before any pageable or general kernel code runs.
     SvmWriteCr2Raw(hostCr2);
 
-    // VMRUN returns to the host on every handled VMEXIT. Restore each MSR
-    // independently so a fault restoring one does not skip the other. Always
-    // lower IRQL and restore the caller's affinity before reporting a failure.
     NTSTATUS restoreException = STATUS_SUCCESS;
     if (eferWritten)
     {
@@ -1051,11 +1027,6 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         DbgPrint("[SVM][VMRUN] Host MSR restore raised exception: 0x%08X\n", restoreException);
         return restoreException;
     }
-    if (!NT_SUCCESS(recoveryException))
-    {
-        DbgPrint("[SVM][VMRUN] Host VMLOAD recovery failed: 0x%08X\\n", recoveryException);
-        return recoveryException;
-    }
     if (!NT_SUCCESS(entryException))
     {
         DbgPrint("[SVM][VMRUN] Entry/exit raised exception: 0x%08X\n", entryException);
@@ -1093,14 +1064,6 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     return STATUS_SUCCESS;
 #endif // SVM_ENABLE_EXPERIMENTAL_VMRUN
 }
-
-// ============================================================
-// SVM CPU diagnostic (preserved from the existing project)
-// ============================================================
-
-
-// Runs once on every active logical processor at IPI_LEVEL.
-// Keep this callback nonpageable and limited to register/CPUID operations.
 static ULONG_PTR SvmDiagnosticBroadcastWorker(_In_ ULONG_PTR Context)
 {
     UNREFERENCED_PARAMETER(Context);
