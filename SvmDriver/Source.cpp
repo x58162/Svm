@@ -1366,15 +1366,10 @@ static NTSTATUS DispatchDeviceControl(
     }
     else if (controlCode == IOCTL_SVM_RUN_VMRUN)
     {
-#if !defined(_M_AMD64) || !SVM_ENABLE_EXPERIMENTAL_VMRUN
-        // Enforce the safety gate at the IOCTL boundary as well as inside the worker.
-        SVM_EVENT("[SVM][IOCTL] VMRUN request BLOCKED by compile-time safety gate; no VMRUN instruction executed\n");
-        status = STATUS_NOT_SUPPORTED;
-#else
-        SVM_EVENT("[SVM][IOCTL] VMRUN request accepted; starting CPU0 smoke test\n");
+        // The worker has a compile-time fail-closed branch before any SVM MSR access.
+        SVM_EVENT("[SVM][IOCTL] IOCTL_SVM_RUN_VMRUN received; safety gate evaluated by worker\n");
         status = RunSingleCpuVmrunSmokeTest();
-        SVM_EVENT("[SVM][IOCTL] VMRUN smoke test returned NTSTATUS=0x%08X\n", status);
-#endif
+        SVM_EVENT("[SVM][IOCTL] VMRUN request returned NTSTATUS=0x%08X\n", status);
     }
     else
     {
