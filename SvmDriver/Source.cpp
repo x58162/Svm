@@ -934,13 +934,12 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return STATUS_DATATYPE_MISALIGNMENT;
     }
 
-    // The smoke guest executes only MOV EAX,imm32; VMMCALL. VMRUN itself
-    // switches the architectural state in the VMCB and restores the host
-    // state on VMEXIT. It does not need VMLOAD/VMSAVE: those instructions
-    // switch FS/GS/TR/LDTR and syscall MSRs, none of which this payload uses.
-    // In particular, do not load the guest's null FS/GS into the live Windows
-    // kernel context; an interrupt in that window could break GS-based KPCR
-    // access. Leave all VMLOAD/VMSAVE-managed host state untouched.
+    // The smoke guest executes only MOV EAX,imm32; VMMCALL. This minimal
+    // payload does not use VMLOAD/VMSAVE-managed FS/GS/TR/LDTR or syscall MSRs.
+    // The VMRUN wrapper performs CLGI immediately before VMRUN and STGI
+    // immediately after VMEXIT. AMD requires GIF to be cleared before the
+    // transition; VMEXIT clears GIF again, so the host must restore it before
+    // returning to Windows or the OS can appear frozen (pending interrupts).
     context->Vmcb->Control.ExitCode = 0;
     context->Vmcb->Control.ExitInfo1 = 0;
     context->Vmcb->Control.ExitInfo2 = 0;
@@ -989,6 +988,17 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
         entryException = GetExceptionCode();
+
+        // If VMRUN faulted after CLGI, the assembly wrapper could not reach
+        // its normal STGI. Restore GIF while EFER.SVME is still enabled.
+        __try
+        {
+            SvmStgiRaw();
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            entryException = GetExceptionCode();
+        }
     }
 
     // VMRUN does not save/restore host CR2. Restore it immediately after the
