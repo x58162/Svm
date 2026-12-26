@@ -381,9 +381,25 @@ SvmVmrunPreflight(
     if (maxExtendedLeaf < 0x8000000A)
         return STATUS_NOT_SUPPORTED;
 
+    // A hypervisor-present guest is not treated as bare-metal SVM.
+    // Nested SVM must be explicitly enabled and independently validated by
+    // the hypervisor; the prior VMware VMRUN attempt froze this guest.
+    __cpuid(cpu, 1);
+    if (((ULONG)cpu[2] & (1u << 31)) != 0)
+    {
+        int hv[4] = {};
+        __cpuid(hv, (int)0x40000000);
+        DbgPrint("[SVM][PREFLIGHT] FAIL: hypervisor-present environment (vendor %.4s%.4s%.4s); nested VMRUN is blocked by safety policy\\n",
+            (const char*)&hv[1], (const char*)&hv[2], (const char*)&hv[3]);
+        return STATUS_NOT_SUPPORTED;
+    }
+
     __cpuid(cpu, (int)0x80000001);
     if (((ULONG)cpu[2] & (1u << 2)) == 0) // CPUID.SVM
+    {
+        DbgPrint("[SVM][PREFLIGHT] FAIL: CPUID 0x80000001:ECX.SVM=0\\n");
         return STATUS_NOT_SUPPORTED;
+    }
 
     __cpuid(cpu, (int)0x8000000A);
     const ULONG svmRevision = (ULONG)cpu[0];
