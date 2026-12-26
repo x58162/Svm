@@ -389,8 +389,8 @@ SvmVmrunPreflight(
     {
         int hv[4] = {};
         __cpuid(hv, (int)0x40000000);
-        DbgPrint("[SVM][PREFLIGHT] FAIL: hypervisor-present environment (vendor %.4s%.4s%.4s); nested VMRUN is blocked by safety policy\\n",
-            (const char*)&hv[1], (const char*)&hv[2], (const char*)&hv[3]);
+        DbgPrint("[SVM][PREFLIGHT] FAIL: hypervisor-present environment; CPUID.40000000 vendor regs EBX=%08X ECX=%08X EDX=%08X; nested VMRUN blocked\\n",
+            (ULONG)hv[1], (ULONG)hv[2], (ULONG)hv[3]);
         return STATUS_NOT_SUPPORTED;
     }
 
