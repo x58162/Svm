@@ -344,6 +344,158 @@ static NTSTATUS ValidatePreparedGuestState(
     return STATUS_SUCCESS;
 }
 
+// One consolidated, read-only gate for every prerequisite we can validate
+// before touching VM_HSAVE_PA/EFER or issuing VMRUN. This is not a substitute
+// for the AMD APM's architectural validity rules; it makes all software,
+// CPU-capability, and address-translation checks explicit and fail-closed.
+static NTSTATUS
+SvmVmrunPreflight(
+    _In_ const SVM_PROCESSOR_CONTEXT* Context
+    )
+{
+    if (Context == nullptr || Context->Vmcb == nullptr ||
+        Context->Hsave == nullptr || Context->Iopm == nullptr ||
+        Context->Msrpm == nullptr || Context->Npt.Pml4 == nullptr ||
+        Context->GuestMemory.Pml4 == nullptr ||
+        Context->GuestMemory.Pdpt == nullptr ||
+        Context->GuestMemory.Pd == nullptr ||
+        Context->GuestMemory.Pt == nullptr ||
+        Context->GuestMemory.CodePage == nullptr ||
+        Context->GuestMemory.StackPage == nullptr ||
+        Context->GuestMemory.IdtPage == nullptr)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    PROCESSOR_NUMBER current = {};
+    KeGetCurrentProcessorNumberEx(&current);
+    if (current.Group != Context->ProcessorNumber.Group ||
+        current.Number != Context->ProcessorNumber.Number)
+        return STATUS_DEVICE_NOT_READY;
+
+    // Re-read architectural CPUID on the exact CPU that will execute VMRUN.
+    int cpu[4] = {};
+    __cpuid(cpu, (int)0x80000000);
+    const ULONG maxExtendedLeaf = (ULONG)cpu[0];
+    if (maxExtendedLeaf < 0x8000000A)
+        return STATUS_NOT_SUPPORTED;
+
+    __cpuid(cpu, (int)0x80000001);
+    if (((ULONG)cpu[2] & (1u << 2)) == 0) // CPUID.SVM
+        return STATUS_NOT_SUPPORTED;
+
+    __cpuid(cpu, (int)0x8000000A);
+    const ULONG svmRevision = (ULONG)cpu[0];
+    const ULONG maxAsid = (ULONG)cpu[1];
+    const ULONG64 svmFeatures = (ULONG)cpu[3];
+    if (svmRevision == 0 || maxAsid < 2 ||
+        (svmFeatures & (1ULL << 0)) == 0 || // Nested paging
+        (svmFeatures & (1ULL << 3)) == 0)   // NRIPS
+        return STATUS_NOT_SUPPORTED;
+
+    const SVM_CPU_STATUS* cpuStatus =
+        &g_SvmStatus.Cpu[Context->ProcessorNumber.Number];
+    if (!cpuStatus->SvmSupported || !cpuStatus->NptSupported ||
+        !cpuStatus->NripsSupported || cpuStatus->SvmRevision != svmRevision ||
+        cpuStatus->MaxAsid != maxAsid)
+        return STATUS_NOT_SUPPORTED;
+
+    const ULONG64 vmcbPa = (ULONG64)Context->VmcbPhysicalAddress.QuadPart;
+    const ULONG64 hsavePa = (ULONG64)Context->HsavePhysicalAddress.QuadPart;
+    if (vmcbPa == 0 || hsavePa == 0 || vmcbPa == hsavePa ||
+        (((ULONG_PTR)Context->Vmcb) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        (((ULONG_PTR)Context->Hsave) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        (vmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        (hsavePa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        MmGetPhysicalAddress(Context->Vmcb).QuadPart != Context->VmcbPhysicalAddress.QuadPart ||
+        MmGetPhysicalAddress(Context->Hsave).QuadPart != Context->HsavePhysicalAddress.QuadPart)
+        return STATUS_DATATYPE_MISALIGNMENT;
+
+    if (!Context->AffinityVerified || !Context->SvmAllowed ||
+        !Context->VmcbVerified || !Context->NptConnected ||
+        !Context->GuestMemory.Verified || !Context->Npt.Verified)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    NTSTATUS status = SvmVmcbValidatePreparation(
+        Context->Vmcb, Context->VmcbPhysicalAddress,
+        Context->Hsave, Context->HsavePhysicalAddress);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    status = SvmVmcbValidateNptConnection(Context->Vmcb, &Context->Npt);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    const SVM_VMCB_CONTROL_AREA* control = &Context->Vmcb->Control;
+    const ULONG requiredMisc1 = SVM_VMCB_INTERCEPT_INTR_MISC1 |
+        SVM_VMCB_INTERCEPT_NMI_MISC1 | SVM_VMCB_INTERCEPT_HLT_MISC1 |
+        SVM_VMCB_INTERCEPT_IOIO_MISC1 | SVM_VMCB_INTERCEPT_MSR_MISC1;
+    const ULONG requiredMisc2 = SVM_VMCB_INTERCEPT_VMRUN_MISC2 |
+        SVM_VMCB_INTERCEPT_VMMCALL_MISC2;
+    if ((control->NestedControl & 1ULL) == 0 ||
+        control->NestedCr3 != (ULONG64)Context->Npt.Pml4PhysicalAddress.QuadPart ||
+        (control->NestedCr3 & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        control->GuestAsid == 0 || control->GuestAsid >= maxAsid ||
+        control->TlbControl != 1 || control->VmcbCleanBits != 0 ||
+        control->InterceptExceptions != SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS ||
+        (control->InterceptMisc1 & requiredMisc1) != requiredMisc1 ||
+        (control->InterceptMisc2 & requiredMisc2) != requiredMisc2)
+        return STATUS_DATA_ERROR;
+
+    status = ValidatePreparedGuestState(Context);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    // Verify every GPA used by the Guest's CR3 walk, instruction fetch,
+    // stack, and IDT resolves to its intended host backing page and rights.
+    const ULONG64 tableFlags =
+        SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER;
+    status = SvmNptVerifyGuestMapping(&Context->Npt,
+        Context->GuestMemory.GuestCr3, Context->GuestMemory.Pml4HostPa, tableFlags);
+    if (NT_SUCCESS(status))
+        status = SvmNptVerifyGuestMapping(&Context->Npt,
+            Context->GuestMemory.GuestCr3 + SVM_GUEST_PAGE_SIZE,
+            Context->GuestMemory.PdptHostPa, tableFlags);
+    if (NT_SUCCESS(status))
+        status = SvmNptVerifyGuestMapping(&Context->Npt,
+            Context->GuestMemory.GuestCr3 + (2 * SVM_GUEST_PAGE_SIZE),
+            Context->GuestMemory.PdHostPa, tableFlags);
+    if (NT_SUCCESS(status))
+        status = SvmNptVerifyGuestMapping(&Context->Npt,
+            Context->GuestMemory.GuestCr3 + (3 * SVM_GUEST_PAGE_SIZE),
+            Context->GuestMemory.PtHostPa, tableFlags);
+    if (NT_SUCCESS(status))
+        status = SvmNptVerifyGuestMapping(&Context->Npt,
+            Context->GuestMemory.GuestCodeGpa,
+            Context->GuestMemory.CodeHostPa,
+            SVM_NPT_PRESENT | SVM_NPT_USER);
+    if (NT_SUCCESS(status))
+        status = SvmNptVerifyGuestMapping(&Context->Npt,
+            Context->GuestMemory.GuestStackGpa & SVM_GUEST_ADDRESS_MASK,
+            Context->GuestMemory.StackHostPa,
+            SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
+    if (NT_SUCCESS(status))
+        status = SvmNptVerifyGuestMapping(&Context->Npt,
+            Context->GuestMemory.GuestIdtGpa,
+            Context->GuestMemory.IdtHostPa,
+            SVM_NPT_PRESENT | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    // Confirm the Guest code page still contains the exact MOV EAX; VMMCALL
+    // sequence and that its execution page is executable through both walks.
+    static const UCHAR expectedPayload[] = {
+        0xB8, 0x53, 0x56, 0x4D, 0x31, 0x0F, 0x01, 0xD9
+    };
+    if (RtlCompareMemory(Context->GuestMemory.CodePage,
+            expectedPayload, sizeof(expectedPayload)) != sizeof(expectedPayload))
+        return STATUS_DATA_ERROR;
+
+    DbgPrint("[SVM][PREFLIGHT] PASS: CPU/SVM/NPT/NRIPS, CPU affinity, VMCB/HSAVE, intercepts, Guest state, 7 NPT mappings and VMMCALL payload\n");
+    return STATUS_SUCCESS;
+}
+
 typedef struct _SVM_RESOURCE_RANGE
 {
     ULONG64 Base;
