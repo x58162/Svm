@@ -9,6 +9,12 @@ PUBLIC SvmWriteCr2Raw
 PUBLIC SvmVmsaveRaw
 PUBLIC SvmVmloadRaw
 PUBLIC SvmVmrunInstructionRaw
+PUBLIC SvmStgiRaw
+
+SvmStgiRaw PROC
+    db      0Fh, 01h, 0DCh       ; STGI - restore Global Interrupt Flag
+    ret
+SvmStgiRaw ENDP
 
 SvmWriteCr2Raw PROC
     mov     cr2, rcx
@@ -51,7 +57,9 @@ SvmVmrunInstructionRaw PROC FRAME
     .endprolog
 
     mov     rax, rcx
+    db      0Fh, 01h, 0DDh       ; CLGI - block interrupts across host/guest transition
     db      0Fh, 01h, 0D8h       ; VMRUN RAX
+    db      0Fh, 01h, 0DCh       ; STGI - VMEXIT clears GIF; restore host interrupt delivery
 
     pop     r15
     pop     r14
