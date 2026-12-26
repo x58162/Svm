@@ -394,8 +394,10 @@ SvmVmrunPreflight(
         (svmFeatures & (1ULL << 3)) == 0)   // NRIPS
         return STATUS_NOT_SUPPORTED;
 
-    const SVM_CPU_STATUS* cpuStatus =
-        &g_SvmStatus.Cpu[Context->ProcessorNumber.Number];
+    const ULONG contextIndex = (ULONG)(Context - g_ProcessorContexts);
+    if (contextIndex >= g_SvmStatus.ProcessorCount)
+        return STATUS_INVALID_PARAMETER;
+    const SVM_CPU_STATUS* cpuStatus = &g_SvmStatus.Cpu[contextIndex];
     if (!cpuStatus->SvmSupported || !cpuStatus->NptSupported ||
         !cpuStatus->NripsSupported || cpuStatus->SvmRevision != svmRevision ||
         cpuStatus->MaxAsid != maxAsid)
@@ -1041,6 +1043,17 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     {
         KeRevertToUserGroupAffinityThread(&previousAffinity);
         return STATUS_UNSUCCESSFUL;
+    }
+
+    // Run the consolidated, read-only preflight on the exact pinned CPU.
+    // No SVM MSR is changed and no SVM instruction is issued unless every
+    // software/CPUID/NPT/Guest-state condition passes.
+    status = SvmVmrunPreflight(context);
+    if (!NT_SUCCESS(status))
+    {
+        DbgPrint("[SVM][PREFLIGHT] BLOCKED: prerequisite check failed NTSTATUS=0x%08X; VMRUN not issued\n", status);
+        KeRevertToUserGroupAffinityThread(&previousAffinity);
+        return status;
     }
 
     // Read the SVM MSRs on the pinned target CPU. Never replace an active
