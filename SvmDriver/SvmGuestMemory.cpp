@@ -322,6 +322,54 @@ SvmGuestMemoryMapPage(
 }
 
 NTSTATUS
+SvmGuestMemoryVerifyPageMapping(
+    _In_ const SVM_GUEST_MEMORY_CONTEXT* Context,
+    _In_ const SVM_NPT_CONTEXT* Npt,
+    _In_ ULONG64 GuestVirtualAddress,
+    _In_ ULONG64 ExpectedGuestPhysicalAddress,
+    _In_ PHYSICAL_ADDRESS ExpectedHostPhysicalAddress,
+    _Out_ PULONG64 ResolvedGuestPhysicalAddress,
+    _Out_ PULONG64 ResolvedHostPhysicalAddress
+    )
+{
+    if (Context == nullptr || Npt == nullptr ||
+        ResolvedGuestPhysicalAddress == nullptr ||
+        ResolvedHostPhysicalAddress == nullptr ||
+        !Context->Verified || Context->IdentityMap || !Npt->Verified ||
+        (GuestVirtualAddress & (SVM_GUEST_PAGE_SIZE - 1)) != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    ULONG64 resolvedGpa = 0;
+    ULONG64 leaf = 0;
+    if (!SvmGuestResolveGva(Context, GuestVirtualAddress, &resolvedGpa, &leaf))
+        return STATUS_NOT_FOUND;
+
+    const ULONG64 expectedGpaPage =
+        ExpectedGuestPhysicalAddress & SVM_GUEST_ADDRESS_MASK;
+    if ((resolvedGpa & SVM_GUEST_ADDRESS_MASK) != expectedGpaPage ||
+        (leaf & (SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE |
+            SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX)) !=
+            (SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE |
+                SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX))
+        return STATUS_DATA_ERROR;
+
+    ULONG64 resolvedHpa = 0;
+    NTSTATUS status = SvmNptResolveGpa(
+        Npt, resolvedGpa, &resolvedHpa, nullptr);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    const ULONG64 expectedHpaPage =
+        (ULONG64)ExpectedHostPhysicalAddress.QuadPart & SVM_GUEST_ADDRESS_MASK;
+    if ((resolvedHpa & SVM_GUEST_ADDRESS_MASK) != expectedHpaPage)
+        return STATUS_DATA_ERROR;
+
+    *ResolvedGuestPhysicalAddress = resolvedGpa;
+    *ResolvedHostPhysicalAddress = resolvedHpa;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
 SvmGuestMemoryBuildAndVerify(
     _Out_ PSVM_GUEST_MEMORY_CONTEXT Context,
     _In_ ULONG64 GuestGpaBase,
