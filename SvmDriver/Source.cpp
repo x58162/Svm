@@ -67,6 +67,8 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     SVM_GUEST_MEMORY_CONTEXT GuestMemory;
     ULONG TargetProcessId;
     ULONG64 TargetProcessAddress;
+    PMDL TargetPageMdl;
+    PVOID TargetPageSystemVa;
 } SVM_PROCESSOR_CONTEXT, *PSVM_PROCESSOR_CONTEXT;
 
 static SVM_PROCESSOR_CONTEXT g_ProcessorContexts[SVM_MAX_PROCESSORS] = {};
@@ -76,11 +78,27 @@ static ULONG g_ProcessorContextCount = 0;
 static PROCESSOR_NUMBER g_DiagnosticProcessorNumbers[SVM_MAX_PROCESSORS] = {};
 static BOOLEAN g_DiagnosticProcessorSeen[SVM_MAX_PROCESSORS] = {};
 
+static VOID ReleaseTargetProcessPage(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
+{
+    if (Context == nullptr)
+        return;
+    if (Context->TargetPageMdl != nullptr)
+    {
+        MmUnlockPages(Context->TargetPageMdl);
+        IoFreeMdl(Context->TargetPageMdl);
+        Context->TargetPageMdl = nullptr;
+    }
+    Context->TargetPageSystemVa = nullptr;
+    Context->TargetProcessId = 0;
+    Context->TargetProcessAddress = 0;
+}
+
 static VOID FreeProcessorContexts()
 {
     for (ULONG i = 0; i < SVM_MAX_PROCESSORS; ++i)
     {
         PSVM_PROCESSOR_CONTEXT context = &g_ProcessorContexts[i];
+        ReleaseTargetProcessPage(context);
         SvmGuestMemoryFree(&context->GuestMemory);
         SvmNptFree(&context->Npt);
         if (context->HostStateVmcb != nullptr)
@@ -1247,24 +1265,30 @@ static NTSTATUS PrepareProcessValueSnapshot(
         processPageVa > ((ULONG64)MmHighestUserAddress - (SVM_GUEST_PAGE_SIZE - 1)))
         return STATUS_NOT_SUPPORTED;
 
+    ReleaseTargetProcessPage(Context);
+
     PEPROCESS targetProcess = nullptr;
     NTSTATUS status = PsLookupProcessByProcessId(
         (HANDLE)(ULONG_PTR)Request->ProcessId, &targetProcess);
     if (!NT_SUCCESS(status))
         return status;
 
-    ULONG observed = 0;
+    PMDL targetMdl = IoAllocateMdl(
+        (PVOID)(ULONG_PTR)processPageVa, (ULONG)SVM_GUEST_PAGE_SIZE,
+        FALSE, FALSE, nullptr);
+    if (targetMdl == nullptr)
+    {
+        ObDereferenceObject(targetProcess);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
     KAPC_STATE apcState = {};
     BOOLEAN attached = FALSE;
     __try
     {
         KeStackAttachProcess((PRKPROCESS)targetProcess, &apcState);
         attached = TRUE;
-        ProbeForRead((PVOID)(ULONG_PTR)processPageVa,
-            SVM_GUEST_PAGE_SIZE, SVM_GUEST_PAGE_SIZE);
-        RtlCopyMemory(Context->GuestMemory.TestOriginalPage,
-            (PVOID)(ULONG_PTR)processPageVa, SVM_GUEST_PAGE_SIZE);
-        observed = *(volatile ULONG*)((PUCHAR)Context->GuestMemory.TestOriginalPage + pageOffset);
+        MmProbeAndLockPages(targetMdl, UserMode, IoReadAccess);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -1276,12 +1300,32 @@ static NTSTATUS PrepareProcessValueSnapshot(
     ObDereferenceObject(targetProcess);
 
     if (!NT_SUCCESS(status))
+    {
+        IoFreeMdl(targetMdl);
         return status;
+    }
+
+    PVOID targetSystemVa = MmGetSystemAddressForMdlSafe(
+        targetMdl, NormalPagePriority | MdlMappingNoExecute);
+    if (targetSystemVa == nullptr)
+    {
+        MmUnlockPages(targetMdl);
+        IoFreeMdl(targetMdl);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Context->TargetPageMdl = targetMdl;
+    Context->TargetPageSystemVa = targetSystemVa;
+    RtlCopyMemory(Context->GuestMemory.TestOriginalPage,
+        targetSystemVa, SVM_GUEST_PAGE_SIZE);
+
+    const ULONG observed = *(volatile ULONG*)((PUCHAR)targetSystemVa + pageOffset);
     if (observed != Request->ExpectedValue)
     {
         DbgPrint("[SVM][NPT][PROCESS] Stale value PID=%lu VA=0x%llX observed=%lu expected=%lu\n",
             Request->ProcessId, (unsigned long long)Request->Address,
             observed, Request->ExpectedValue);
+        ReleaseTargetProcessPage(Context);
         return STATUS_REVISION_MISMATCH;
     }
 
@@ -1633,46 +1677,24 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return STATUS_DATA_ERROR;
     }
 
-    // Re-read the real target process after Guest exit. The Guest only saw the
-    // shadow HPA; the process VA must still contain the original value.
-    if (context->TargetProcessId != 0 && context->TargetProcessAddress != 0)
+    // The original user page is pinned by an MDL for the entire Guest run.
+    // Compare through its non-executable system mapping, not by re-resolving
+    // a potentially remapped user VA after the process has changed state.
+    if (context->TargetPageSystemVa == nullptr || context->TargetPageMdl == nullptr)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    const ULONG targetValue =
+        *(volatile ULONG*)((PUCHAR)context->TargetPageSystemVa + pageOffset);
+    if (targetValue != expectedValue)
     {
-        PEPROCESS targetProcess = nullptr;
-        NTSTATUS verifyStatus = PsLookupProcessByProcessId(
-            (HANDLE)(ULONG_PTR)context->TargetProcessId, &targetProcess);
-        if (!NT_SUCCESS(verifyStatus))
-            return verifyStatus;
-
-        ULONG targetValue = 0;
-        KAPC_STATE verifyApc = {};
-        BOOLEAN verifyAttached = FALSE;
-        __try
-        {
-            KeStackAttachProcess((PRKPROCESS)targetProcess, &verifyApc);
-            verifyAttached = TRUE;
-            ProbeForRead((PVOID)(ULONG_PTR)context->TargetProcessAddress,
-                sizeof(targetValue), __alignof(ULONG));
-            targetValue = *(volatile ULONG*)(ULONG_PTR)context->TargetProcessAddress;
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            verifyStatus = GetExceptionCode();
-        }
-        if (verifyAttached)
-            KeUnstackDetachProcess(&verifyApc);
-        ObDereferenceObject(targetProcess);
-
-        if (!NT_SUCCESS(verifyStatus) || targetValue != expectedValue)
-        {
-            DbgPrint("[SVM][NPT][PROCESS] FAIL: target read status=0x%08X value=%lu expected=%lu\n",
-                verifyStatus, targetValue, expectedValue);
-            return NT_SUCCESS(verifyStatus) ? STATUS_DATA_ERROR : verifyStatus;
-        }
-        DbgPrint("[SVM][NPT][PROCESS] Target process unchanged PID=%lu VA=0x%llX value=%lu PASS\n",
-            context->TargetProcessId,
-            (unsigned long long)context->TargetProcessAddress,
-            targetValue);
+        DbgPrint("[SVM][NPT][PROCESS] FAIL: pinned original page value=%lu expected=%lu\n",
+            targetValue, expectedValue);
+        return STATUS_DATA_ERROR;
     }
+    DbgPrint("[SVM][NPT][PROCESS] Pinned original process page unchanged PID=%lu VA=0x%llX value=%lu PASS\n",
+        context->TargetProcessId,
+        (unsigned long long)context->TargetProcessAddress,
+        targetValue);
 
     DbgPrint("[SVM][NPT][PROCESS] PASS: Guest VA=0x%llX read=%lu; NPT GPA=0x%llX -> Shadow HPA=0x%llX write=%lu; original snapshot=%lu unchanged\n",
         (unsigned long long)context->GuestMemory.TestDataGva,
@@ -2028,6 +2050,7 @@ static NTSTATUS DispatchDeviceControl(
             {
                 status = RunSingleCpuVmrunSmokeTest();
                 SVM_EVENT("[SVM][NPT][PROCESS] VMRUN pipeline returned NTSTATUS=0x%08X\\n", status);
+                ReleaseTargetProcessPage(&g_ProcessorContexts[0]);
             }
         }
     }
