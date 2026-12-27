@@ -5,6 +5,9 @@
 #include <TlHelp32.h>
 #include <CommCtrl.h>
 #include <cstdint>
+#include <cwchar>
+#include <climits>
+#include <utility>
 #include <cstring>
 #include <string>
 #include <vector>
