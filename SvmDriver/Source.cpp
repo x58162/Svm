@@ -69,6 +69,14 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     ULONG64 TargetProcessAddress;
     PMDL TargetPageMdl;
     PVOID TargetPageSystemVa;
+    BOOLEAN NptWriteFaultExpected;
+    BOOLEAN NptFaultObserved;
+    ULONG64 NptFaultInfo1;
+    ULONG64 NptFaultGpa;
+    ULONG64 NptFaultGuestRip;
+    ULONG64 LastNptValueOffset;
+    ULONG LastNptShadowValue;
+    ULONG LastNptOriginalValue;
 } SVM_PROCESSOR_CONTEXT, *PSVM_PROCESSOR_CONTEXT;
 
 static SVM_PROCESSOR_CONTEXT g_ProcessorContexts[SVM_MAX_PROCESSORS] = {};
@@ -1265,6 +1273,18 @@ static NTSTATUS PrepareProcessValueSnapshot(
         processPageVa > ((ULONG64)MmHighestUserAddress - (SVM_GUEST_PAGE_SIZE - 1)))
         return STATUS_NOT_SUPPORTED;
 
+    NTSTATUS permissionStatus = SvmNptSetPageWrite(
+        &Context->Npt,
+        Context->GuestMemory.TestDataGpa & SVM_NPT_ADDRESS_MASK,
+        TRUE);
+    if (!NT_SUCCESS(permissionStatus))
+        return permissionStatus;
+
+    Context->NptWriteFaultExpected = FALSE;
+    Context->NptFaultObserved = FALSE;
+    Context->NptFaultInfo1 = 0;
+    Context->NptFaultGpa = 0;
+    Context->NptFaultGuestRip = 0;
     ReleaseTargetProcessPage(Context);
 
     PEPROCESS targetProcess = nullptr;
@@ -1362,6 +1382,26 @@ static NTSTATUS PrepareProcessValueSnapshot(
     Context->GuestMemory.TestReplacementValue = Request->ReplacementValue;
     Context->TargetProcessId = Request->ProcessId;
     Context->TargetProcessAddress = Request->Address;
+    Context->LastNptValueOffset = pageOffset;
+    Context->LastNptShadowValue = Request->ExpectedValue;
+    Context->LastNptOriginalValue = Request->ExpectedValue;
+
+    // Deny writes at the NPT leaf. Guest reads remain permitted; its first
+    // store to this GPA must cause a hardware Nested Page Fault (VMEXIT 0x400).
+    status = SvmNptSetPageWrite(
+        &Context->Npt,
+        Context->GuestMemory.TestDataGpa & SVM_NPT_ADDRESS_MASK,
+        FALSE);
+    if (!NT_SUCCESS(status))
+    {
+        ReleaseTargetProcessPage(Context);
+        return status;
+    }
+    Context->NptWriteFaultExpected = TRUE;
+    Context->NptFaultObserved = FALSE;
+    Context->NptFaultInfo1 = 0;
+    Context->NptFaultGpa = 0;
+    Context->NptFaultGuestRip = 0;
 
     // Reset the one-shot guard so each explicit process-value request can run
     // once against a fresh snapshot on the already-prepared VMCB.
@@ -1650,6 +1690,20 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return STATUS_DATA_ERROR;
     }
 
+#if !SVM_SVM_ONLY_MODE
+    // The Guest has exited. Restore the leaf permission for the next test;
+    // this does not resume Guest execution or erase the captured VMEXIT data.
+    if (context->NptWriteFaultExpected)
+    {
+        status = SvmNptSetPageWrite(
+            &context->Npt,
+            context->GuestMemory.TestDataGpa & SVM_NPT_ADDRESS_MASK,
+            TRUE);
+        if (!NT_SUCCESS(status))
+            return status;
+    }
+#endif
+
     DbgPrint("[SVM][VMRUN] Host returned: ExitCode=0x%llX GuestRAX=0x%llX GuestRIP=0x%llX NextRIP=0x%llX\n",
         (unsigned long long)context->Vmcb->Control.ExitCode,
         (unsigned long long)context->Vmcb->StateSave.Rax,
@@ -1657,6 +1711,68 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         (unsigned long long)context->Vmcb->Control.NextRip);
 
     ULONG64 guestNextRip = 0;
+#if !SVM_SVM_ONLY_MODE
+    if (context->NptWriteFaultExpected)
+    {
+        const ULONG64 expectedFaultGpa = context->GuestMemory.TestDataGpa +
+            context->LastNptValueOffset;
+        const ULONG64 exitInfo1 = context->Vmcb->Control.ExitInfo1;
+        const ULONG64 exitGpa = context->Vmcb->Control.ExitInfo2;
+        const ULONG64 guestRip = context->Vmcb->StateSave.Rip;
+        const ULONG64 expectedFaultRip = context->GuestMemory.GuestCodeGva + 20;
+
+        if (context->Vmcb->Control.ExitCode != SVM_EXIT_NPF ||
+            (exitInfo1 & (SVM_NPF_INFO1_PRESENT | SVM_NPF_INFO1_WRITE)) !=
+                (SVM_NPF_INFO1_PRESENT | SVM_NPF_INFO1_WRITE) ||
+            exitGpa != expectedFaultGpa || guestRip != expectedFaultRip)
+        {
+            DbgPrint("[SVM][NPF][FAIL] ExitCode=0x%llX Info1=0x%llX GPA=0x%llX expected-GPA=0x%llX RIP=0x%llX expected-RIP=0x%llX\n",
+                (unsigned long long)context->Vmcb->Control.ExitCode,
+                (unsigned long long)exitInfo1,
+                (unsigned long long)exitGpa,
+                (unsigned long long)expectedFaultGpa,
+                (unsigned long long)guestRip,
+                (unsigned long long)expectedFaultRip);
+            return STATUS_DATA_ERROR;
+        }
+
+        const ULONG shadowAfterFault = *(volatile ULONG*)(
+            (PUCHAR)context->GuestMemory.TestShadowPage + context->LastNptValueOffset);
+        const ULONG originalSnapshot = *(volatile ULONG*)(
+            (PUCHAR)context->GuestMemory.TestOriginalPage + context->LastNptValueOffset);
+        if (context->TargetPageSystemVa == nullptr || context->TargetPageMdl == nullptr)
+            return STATUS_INVALID_DEVICE_STATE;
+
+        const ULONG pinnedOriginal = *(volatile ULONG*)(
+            (PUCHAR)context->TargetPageSystemVa + context->LastNptValueOffset);
+        if (shadowAfterFault != context->GuestMemory.TestExpectedValue ||
+            originalSnapshot != context->GuestMemory.TestExpectedValue ||
+            pinnedOriginal != context->GuestMemory.TestExpectedValue)
+        {
+            DbgPrint("[SVM][NPF][FAIL] ShadowAfterFault=%lu OriginalSnapshot=%lu PinnedOriginal=%lu Expected=%lu\n",
+                shadowAfterFault, originalSnapshot, pinnedOriginal,
+                context->GuestMemory.TestExpectedValue);
+            return STATUS_DATA_ERROR;
+        }
+
+        context->NptFaultObserved = TRUE;
+        context->NptFaultInfo1 = exitInfo1;
+        context->NptFaultGpa = exitGpa;
+        context->NptFaultGuestRip = guestRip;
+        context->LastNptShadowValue = shadowAfterFault;
+        context->LastNptOriginalValue = pinnedOriginal;
+        context->VmrunPassed = TRUE;
+
+        SVM_EVENT("[SVM][NPF] PASS CPU G%u:N%u ExitCode=0x%llX Info1=0x%llX Write=YES GPA=0x%llX GuestRIP=0x%llX; ShadowAfterFault=%lu OriginalAtVA=%lu unchanged; Host MSR restore PASS\\n",
+            context->ProcessorNumber.Group, context->ProcessorNumber.Number,
+            (unsigned long long)context->Vmcb->Control.ExitCode,
+            (unsigned long long)exitInfo1,
+            (unsigned long long)exitGpa,
+            (unsigned long long)guestRip,
+            shadowAfterFault, pinnedOriginal);
+        return STATUS_SUCCESS;
+    }
+#endif
     status = SvmVmcbValidateVmmcallExit(context->Vmcb, &guestNextRip);
     if (!NT_SUCCESS(status))
         return status;
@@ -1830,7 +1946,7 @@ static VOID DiagnoseAllProcessors()
     RtlZeroMemory(g_DiagnosticProcessorNumbers, sizeof(g_DiagnosticProcessorNumbers));
     RtlZeroMemory(g_DiagnosticProcessorSeen, sizeof(g_DiagnosticProcessorSeen));
 
-    g_SvmStatus.Version = 2; // SVM_STATUS now includes NPT test result fields.
+    g_SvmStatus.Version = 3; // SVM_STATUS includes Nested Page Fault diagnostics.
     g_SvmStatus.VmcbSize = SVM_VMCB_SIZE;
     g_SvmStatus.VmcbAlignment = SVM_VMCB_ALIGNMENT;
 
@@ -2098,12 +2214,27 @@ static NTSTATUS DispatchDeviceControl(
                     (PUCHAR)nptContext->GuestMemory.TestShadowPage + valueOffset);
                 const ULONG originalValue = *(volatile ULONG*)(
                     (PUCHAR)nptContext->GuestMemory.TestOriginalPage + valueOffset);
-                result->NptTestPassed =
-                    (shadowValue == nptContext->GuestMemory.TestReplacementValue &&
-                     originalValue == nptContext->GuestMemory.TestExpectedValue) ? 1 : 0;
+                if (nptContext->NptFaultObserved)
+                {
+                    shadowValue = nptContext->LastNptShadowValue;
+                    originalValue = nptContext->LastNptOriginalValue;
+                    result->NptTestPassed =
+                        (shadowValue == nptContext->GuestMemory.TestExpectedValue &&
+                         originalValue == nptContext->GuestMemory.TestExpectedValue) ? 1 : 0;
+                }
+                else
+                {
+                    result->NptTestPassed =
+                        (shadowValue == nptContext->GuestMemory.TestReplacementValue &&
+                         originalValue == nptContext->GuestMemory.TestExpectedValue) ? 1 : 0;
+                }
                 result->GuestReadValue = nptContext->GuestMemory.TestExpectedValue;
                 result->ShadowWriteValue = shadowValue;
                 result->OriginalValue = originalValue;
+                result->NptFaultObserved = nptContext->NptFaultObserved ? 1 : 0;
+                result->NptFaultInfo1 = nptContext->NptFaultInfo1;
+                result->NptFaultGpa = nptContext->NptFaultGpa;
+                result->NptFaultGuestRip = nptContext->NptFaultGuestRip;
             }
         }
 #endif
