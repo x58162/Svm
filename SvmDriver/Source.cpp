@@ -1923,6 +1923,7 @@ static NTSTATUS RunGuestReentryOnce(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
 
     const ULONG64 hostCr2 = __readcr2();
     BOOLEAN hsaveWritten = FALSE, eferWritten = FALSE;
+    BOOLEAN vmrunWrapperEntered = FALSE;
     NTSTATUS entryException = STATUS_SUCCESS;
     NTSTATUS restoreException = STATUS_SUCCESS;
     KIRQL oldIrql = PASSIVE_LEVEL;
@@ -1946,13 +1947,19 @@ static NTSTATUS RunGuestReentryOnce(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
             __readmsr(0xC0010117) != hsavePa)
             ExRaiseStatus(STATUS_DEVICE_NOT_READY);
 
+        vmrunWrapperEntered = TRUE;
         SvmVmrunInstructionRaw(vmcbPa, hostCr2);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
         entryException = GetExceptionCode();
-        __try { SvmStgiRaw(); }
-        __except (EXCEPTION_EXECUTE_HANDLER) { entryException = GetExceptionCode(); }
+        // Only undo CLGI when control actually entered the assembly wrapper.
+        // A pre-entry exception must not change the caller's Global Interrupt Flag.
+        if (vmrunWrapperEntered)
+        {
+            __try { SvmStgiRaw(); }
+            __except (EXCEPTION_EXECUTE_HANDLER) { entryException = GetExceptionCode(); }
+        }
     }
 
     SvmWriteCr2Raw(hostCr2);
@@ -2168,21 +2175,25 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
             ExRaiseStatus(STATUS_DEVICE_NOT_READY);
         }
 
+        vmrunWrapperEntered = TRUE;
         SvmVmrunInstructionRaw(vmcbPa, hostCr2);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
         entryException = GetExceptionCode();
 
-        // If VMRUN faulted after CLGI, the assembly wrapper could not reach
-        // its normal STGI. Restore GIF while EFER.SVME is still enabled.
-        __try
+        // If VMRUN faulted after CLGI, undo it while EFER.SVME is still enabled.
+        // Do not issue STGI for exceptions that occurred before entering the wrapper.
+        if (vmrunWrapperEntered)
         {
-            SvmStgiRaw();
-        }
-        __except (EXCEPTION_EXECUTE_HANDLER)
-        {
-            entryException = GetExceptionCode();
+            __try
+            {
+                SvmStgiRaw();
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                entryException = GetExceptionCode();
+            }
         }
     }
 
