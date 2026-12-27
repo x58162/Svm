@@ -101,7 +101,8 @@ SvmGuestResolveGva(
 NTSTATUS
 SvmGuestMemoryBuildAndVerify(
     _Out_ PSVM_GUEST_MEMORY_CONTEXT Context,
-    _In_ ULONG64 GuestGpaBase
+    _In_ ULONG64 GuestGpaBase,
+    _In_ BOOLEAN IdentityMap
     )
 {
     if (Context == nullptr ||
@@ -115,10 +116,10 @@ SvmGuestMemoryBuildAndVerify(
     if (GuestGpaBase > (SVM_GUEST_ADDRESS_MASK - (7 * SVM_GUEST_PAGE_SIZE)))
         return STATUS_INTEGER_OVERFLOW;
 
-    const ULONG64 pml4Gpa = GuestGpaBase;
-    const ULONG64 pdptGpa = GuestGpaBase + SVM_GUEST_PAGE_SIZE;
-    const ULONG64 pdGpa = GuestGpaBase + (2 * SVM_GUEST_PAGE_SIZE);
-    const ULONG64 ptGpa = GuestGpaBase + (3 * SVM_GUEST_PAGE_SIZE);
+    ULONG64 pml4Gpa = GuestGpaBase;
+    ULONG64 pdptGpa = GuestGpaBase + SVM_GUEST_PAGE_SIZE;
+    ULONG64 pdGpa = GuestGpaBase + (2 * SVM_GUEST_PAGE_SIZE);
+    ULONG64 ptGpa = GuestGpaBase + (3 * SVM_GUEST_PAGE_SIZE);
     ULONG64 codeResolvedGpa = 0;
     ULONG64 stackResolvedGpa = 0;
     ULONG64 idtResolvedGpa = 0;
@@ -156,12 +157,22 @@ SvmGuestMemoryBuildAndVerify(
         &Context->TestShadowPage, &Context->TestShadowHostPa);
     if (!NT_SUCCESS(status)) goto Failure;
 
+    if (IdentityMap)
+    {
+        // NPT-disabled mode: Guest physical addresses are real host physical
+        // addresses, so all page-table links must use the actual backing PAs.
+        pml4Gpa = (ULONG64)Context->Pml4HostPa.QuadPart;
+        pdptGpa = (ULONG64)Context->PdptHostPa.QuadPart;
+        pdGpa = (ULONG64)Context->PdHostPa.QuadPart;
+        ptGpa = (ULONG64)Context->PtHostPa.QuadPart;
+    }
+
     // Synthetic GPA layout: PML4, PDPT, PD, PT, code, stack, IDT.
     // These are guest-physical addresses, not the host PAs returned by MmGetPhysicalAddress.
-    Context->GuestCodeGpa = GuestGpaBase + (4 * SVM_GUEST_PAGE_SIZE);
-    Context->GuestStackGpa = GuestGpaBase + (5 * SVM_GUEST_PAGE_SIZE);
-    Context->GuestIdtGpa = GuestGpaBase + (6 * SVM_GUEST_PAGE_SIZE);
-    Context->TestDataGpa = GuestGpaBase + (7 * SVM_GUEST_PAGE_SIZE);
+    Context->GuestCodeGpa = IdentityMap ? (ULONG64)Context->CodeHostPa.QuadPart : GuestGpaBase + (4 * SVM_GUEST_PAGE_SIZE);
+    Context->GuestStackGpa = IdentityMap ? (ULONG64)Context->StackHostPa.QuadPart : GuestGpaBase + (5 * SVM_GUEST_PAGE_SIZE);
+    Context->GuestIdtGpa = IdentityMap ? (ULONG64)Context->IdtHostPa.QuadPart : GuestGpaBase + (6 * SVM_GUEST_PAGE_SIZE);
+    Context->TestDataGpa = IdentityMap ? (ULONG64)Context->TestShadowHostPa.QuadPart : GuestGpaBase + (7 * SVM_GUEST_PAGE_SIZE);
     Context->TestDataGva = SVM_GUEST_CODE_GVA + (3 * SVM_GUEST_PAGE_SIZE);
 
     UNREFERENCED_PARAMETER(pml4Gpa);
@@ -237,7 +248,7 @@ SvmGuestMemoryBuildAndVerify(
     }
 
     Context->Verified = TRUE;
-    SVM_DETAIL("[SVM][GUESTMEM] Four-level Guest page-table model PASS\n");
+    SVM_DETAIL("[SVM][GUESTMEM] Four-level Guest page-table model PASS (mode=%s)\\n", IdentityMap ? "SVM_ONLY identity GPA=HPA" : "NPT synthetic GPA");
     SVM_DETAIL("[SVM][GUESTMEM] Guest smoke payload staged: MOV EAX,0x%08X; VMMCALL; HLT; JMP $ (%u bytes) PASS; not executed\n",
         SVM_GUEST_TEST_SIGNATURE, (ULONG)SVM_GUEST_TEST_PAYLOAD_SIZE);
     SVM_DETAIL("[SVM][GUESTMEM] GuestCR3(GPA)=0x%llX Code GVA=0x%llX -> GPA=0x%llX\n",
