@@ -193,15 +193,40 @@ SvmGuestMemoryBuildAndVerify(
         Context->TestDataGpa | SVM_GUEST_PTE_PRESENT |
         SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX;
 
-    // A deterministic, non-privileged smoke-test payload. VMMCALL is configured
-    // to cause a VMEXIT; HLT is a secondary intercepted exit if control reaches it.
-    // The payload is staged and verified here; execution is opt-in through the dedicated smoke-test IOCTL.
-    static const UCHAR guestTestPayload[SVM_GUEST_TEST_PAYLOAD_SIZE] = {
-        0xB8, 0x53, 0x56, 0x4D, 0x31, // mov eax, 0x314D5653 ("SVM1")
-        0x0F, 0x01, 0xD9,             // vmmcall
-        0xF4,                         // hlt (secondary intercepted exit)
-        0xEB, 0xFE                    // jmp $ (failsafe if HLT is not intercepted)
-    };
+    // SVM_ONLY keeps the proven MOV EAX; VMMCALL payload. NPT mode executes
+    // a real data access through Guest GVA -> Guest GPA -> NPT HPA:
+    // read 999, compare it, write 777, then return the SVM1 signature only
+    // if the read matched. A failed comparison returns EAX=0.
+    UCHAR guestTestPayload[SVM_GUEST_TEST_PAYLOAD_SIZE] = {};
+    if (IdentityMap)
+    {
+        static const UCHAR svmOnlyPayload[] = {
+            0xB8, 0x53, 0x56, 0x4D, 0x31,
+            0x0F, 0x01, 0xD9,
+            0xF4, 0xEB, 0xFE
+        };
+        RtlCopyMemory(guestTestPayload, svmOnlyPayload, sizeof(svmOnlyPayload));
+    }
+    else
+    {
+        static const UCHAR nptPayload[] = {
+            0x48, 0xB8,
+            0, 0, 0, 0, 0, 0, 0, 0,
+            0x8B, 0x08,
+            0x81, 0xF9, 0xE7, 0x03, 0, 0,
+            0x75, 0x0F,
+            0xC7, 0x00, 0x09, 0x03, 0, 0,
+            0xB8, 0x53, 0x56, 0x4D, 0x31,
+            0x0F, 0x01, 0xD9,
+            0xF4,
+            0xB8, 0, 0, 0, 0,
+            0x0F, 0x01, 0xD9,
+            0xF4
+        };
+        RtlCopyMemory(guestTestPayload, nptPayload, sizeof(nptPayload));
+        RtlCopyMemory(&guestTestPayload[2], &Context->TestDataGva,
+            sizeof(Context->TestDataGva));
+    }
     RtlCopyMemory(Context->CodePage, guestTestPayload, sizeof(guestTestPayload));
     Context->GuestPayloadVerified =
         RtlCompareMemory(Context->CodePage, guestTestPayload,
@@ -269,8 +294,8 @@ SvmGuestMemoryBuildAndVerify(
 
     Context->Verified = TRUE;
     SVM_DETAIL("[SVM][GUESTMEM] Four-level Guest page-table model PASS (mode=%s)\\n", IdentityMap ? "SVM_ONLY identity GPA=HPA" : "NPT synthetic GPA");
-    SVM_DETAIL("[SVM][GUESTMEM] Guest smoke payload staged: MOV EAX,0x%08X; VMMCALL; HLT; JMP $ (%u bytes) PASS; not executed\n",
-        SVM_GUEST_TEST_SIGNATURE, (ULONG)SVM_GUEST_TEST_PAYLOAD_SIZE);
+    SVM_DETAIL("[SVM][GUESTMEM] Guest payload staged and byte-verified: mode=%s size=%u; NPT mode reads 999 and writes 777 through Guest GVA\n",
+        IdentityMap ? "SVM_ONLY" : "SVM_NPT", (ULONG)SVM_GUEST_TEST_PAYLOAD_SIZE);
     SVM_DETAIL("[SVM][GUESTMEM] GuestCR3(GPA)=0x%llX Code GVA=0x%llX -> GPA=0x%llX\n",
         (unsigned long long)Context->GuestCr3,
         (unsigned long long)Context->GuestCodeGva,
