@@ -36,6 +36,8 @@ typedef struct _SVM_GUEST_MEMORY_CONTEXT
     PVOID CodePage;
     PVOID StackPage;
     PVOID IdtPage;
+    PVOID TestOriginalPage;
+    PVOID TestShadowPage;
 
     PHYSICAL_ADDRESS Pml4HostPa;
     PHYSICAL_ADDRESS PdptHostPa;
@@ -44,6 +46,8 @@ typedef struct _SVM_GUEST_MEMORY_CONTEXT
     PHYSICAL_ADDRESS CodeHostPa;
     PHYSICAL_ADDRESS StackHostPa;
     PHYSICAL_ADDRESS IdtHostPa;
+    PHYSICAL_ADDRESS TestOriginalHostPa;
+    PHYSICAL_ADDRESS TestShadowHostPa;
 
     ULONG64 GuestCr3;
     ULONG64 GuestCodeGva;
@@ -52,6 +56,8 @@ typedef struct _SVM_GUEST_MEMORY_CONTEXT
     ULONG64 GuestStackGpa;
     ULONG64 GuestIdtGva;
     ULONG64 GuestIdtGpa;
+    ULONG64 TestDataGva;
+    ULONG64 TestDataGpa;
     BOOLEAN GuestPayloadVerified;
     BOOLEAN Verified;
 } SVM_GUEST_MEMORY_CONTEXT, *PSVM_GUEST_MEMORY_CONTEXT;
