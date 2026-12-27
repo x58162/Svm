@@ -2,6 +2,7 @@
 #define _UNICODE
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
+#include "..\\include\\SvmShared.h"
 #include <TlHelp32.h>
 #include <CommCtrl.h>
 #include <cstdint>
@@ -16,7 +17,7 @@
 #include <iomanip>
 #pragma comment(lib, "Comctl32.lib")
 
-enum { C_PROCESS=1001,C_REFRESH,C_ATTACH,C_TYPE,C_VALUE,C_FIRST,C_FILTER,C_NEXT,C_WRITEVAL,C_WRITE,C_LIST,C_STATUS };
+enum { C_PROCESS=1001,C_REFRESH,C_ATTACH,C_TYPE,C_VALUE,C_FIRST,C_FILTER,C_NEXT,C_WRITEVAL,C_WRITE,C_NPTTEST,C_LIST,C_STATUS };
 enum class Kind { U8,I32,I64,F32,F64 };
 enum class Mode { Exact,Changed,Same,Increased,Decreased };
 struct Hit { uintptr_t address; std::vector<unsigned char> old; };
@@ -118,6 +119,38 @@ void NextScan(){
  }
  hits.swap(keep);ShowHits();Status(L"再次掃描完成，剩餘 "+std::to_wstring(hits.size())+L" 筆");
 }
+void RunNptTest(){
+ HANDLE d=CreateFileW(SVM_USER_DEVICE_PATH,GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+ if(d==INVALID_HANDLE_VALUE){Status(L"無法連接 SvmDriver，Win32="+std::to_wstring(GetLastError()));return;}
+ DWORD bytes=0;SVM_STATUS state{};
+ if(!DeviceIoControl(d,IOCTL_SVM_GET_STATUS,nullptr,0,&state,sizeof(state),&bytes,nullptr)){
+  Status(L"讀取 Driver 狀態失敗，Win32="+std::to_wstring(GetLastError()));CloseHandle(d);return;
+ }
+ bool ownAllocation=false;
+ if((state.Flags&SVM_FLAG_VMCB_ALLOCATED)==0){
+  if(!DeviceIoControl(d,IOCTL_SVM_ALLOCATE_VMCB,nullptr,0,&state,sizeof(state),&bytes,nullptr)){
+   Status(L"配置 VMCB/NPT 失敗，Win32="+std::to_wstring(GetLastError()));CloseHandle(d);return;
+  }
+  ownAllocation=true;
+ }
+ SVM_STATUS result{};
+ BOOL ok=DeviceIoControl(d,IOCTL_SVM_RUN_VMRUN,nullptr,0,&result,sizeof(result),&bytes,nullptr);
+ DWORD runError=ok?ERROR_SUCCESS:GetLastError();
+ if(ok){
+  if(result.NptEnabled&&result.NptTestPassed&&result.GuestReadValue==999&&result.ShadowWriteValue==777&&result.OriginalValue==100){
+   Status(L"NPT PASS：Guest 讀取 999、Shadow 寫入 777、Original 保持 100。");
+  }else{
+   Status(L"VMRUN 已返回，但 NPT 結果未通過或此 Driver 不是 NPT 模式。");
+  }
+ }else{
+  Status(L"NPT VMRUN 失敗，Win32="+std::to_wstring(runError));
+ }
+ if(ownAllocation){
+  SVM_STATUS ignored{};
+  DeviceIoControl(d,IOCTL_SVM_FREE_VMCB,nullptr,0,&ignored,sizeof(ignored),&bytes,nullptr);
+ }
+ CloseHandle(d);
+}
 void WriteHit(){
  if(!hTarget){Status(L"尚未附加程序");return;}int r=ListView_GetNextItem(hList,-1,LVNI_SELECTED);
  if(r<0||(size_t)r>=hits.size()){Status(L"請選取一筆結果");return;}
@@ -130,7 +163,7 @@ HWND Button(HWND p,const wchar_t*s,int id,int x,int y,int w){return CreateWindow
 LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
  if(m==WM_CREATE){
   Label(h,L"程序",12,14,45);hProc=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST|WS_VSCROLL,58,10,330,300,h,(HMENU)C_PROCESS,nullptr,nullptr);
-  Button(h,L"重新整理",C_REFRESH,396,10,82);Button(h,L"附加",C_ATTACH,484,10,65);
+  Button(h,L"重新整理",C_REFRESH,396,10,82);Button(h,L"附加",C_ATTACH,484,10,65);Button(h,L"執行 NPT 測試",C_NPTTEST,556,10,110);
   Label(h,L"類型",12,52,45);hType=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,58,48,105,150,h,(HMENU)C_TYPE,nullptr,nullptr);
   const wchar_t*ts[]={L"Byte",L"4 Bytes",L"8 Bytes",L"Float",L"Double"};for(auto s:ts)SendMessageW(hType,CB_ADDSTRING,0,(LPARAM)s);SendMessageW(hType,CB_SETCURSEL,1,0);
   Label(h,L"搜尋值",176,52,55);hValue=CreateWindowW(L"EDIT",L"10",WS_CHILD|WS_VISIBLE|WS_BORDER,232,48,90,25,h,(HMENU)C_VALUE,nullptr,nullptr);
@@ -144,7 +177,7 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;c.pszText=(LPWSTR)L"Address";c.cx=240;ListView_InsertColumn(hList,0,&c);c.pszText=(LPWSTR)L"Value";c.cx=180;ListView_InsertColumn(hList,1,&c);
   hStatus=CreateWindowW(L"STATIC",L"就緒",WS_CHILD|WS_VISIBLE,12,535,760,25,h,(HMENU)C_STATUS,nullptr,nullptr);Refresh();return 0;
  }
- if(m==WM_COMMAND){switch(LOWORD(w)){case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
+ if(m==WM_COMMAND){switch(LOWORD(w)){case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_NPTTEST:RunNptTest();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
  if(m==WM_DESTROY){ClearTarget();PostQuitMessage(0);return 0;}return DefWindowProcW(h,m,w,l);
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
