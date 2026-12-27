@@ -493,6 +493,42 @@ SvmNptBuildAndVerify(
     }
 
     Context->Verified = TRUE;
+
+    // Exercise dynamic table creation across distinct PD, PDPT and PML4
+    // indices. Temporary aliases are removed after each verification.
+    const ULONG64 regionOffsets[] = {
+        0x0000000000200000ULL,
+        0x0000000040000000ULL,
+        0x0000008000000000ULL
+    };
+    for (ULONG region = 0; region < RTL_NUMBER_OF(regionOffsets); ++region)
+    {
+        const ULONG64 probeGpa = TestGpa ^ regionOffsets[region];
+        status = SvmNptMapPage(
+            Context, probeGpa, Context->BackingPagePhysicalAddress,
+            SVM_NPT_PERMISSIONS);
+        if (!NT_SUCCESS(status))
+            goto Failure;
+
+        ULONG64 probeHpa = 0;
+        status = SvmNptResolveGpa(Context, probeGpa, &probeHpa, nullptr);
+        if (!NT_SUCCESS(status) ||
+            (probeHpa & SVM_NPT_ADDRESS_MASK) !=
+                ((ULONG64)Context->BackingPagePhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK))
+        {
+            status = NT_SUCCESS(status) ? STATUS_DATA_ERROR : status;
+            goto Failure;
+        }
+
+        PSVM_NPT_PAGE probeLeaf = nullptr;
+        ULONG probeIndex = 0;
+        status = SvmNptWalkToLeaf(
+            Context, probeGpa, FALSE, &probeLeaf, &probeIndex, nullptr);
+        if (!NT_SUCCESS(status))
+            goto Failure;
+        probeLeaf->Entry[probeIndex] = 0;
+    }
+    SVM_DETAIL("[SVM][NPT] Dynamic map self-test across PD/PDPT/PML4 regions PASS\\n");
     SVM_DETAIL("[SVM][NPT] Four-level 4-KiB table build PASS\n");
     SVM_DETAIL("[SVM][NPT] GPA=0x%llX indexes PML4=%lu PDPT=%lu PD=%lu PT=%lu\n",
         (unsigned long long)TestGpa, pml4Index, pdptIndex, pdIndex, ptIndex);
