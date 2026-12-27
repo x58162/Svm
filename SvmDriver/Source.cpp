@@ -626,54 +626,73 @@ typedef struct _SVM_RESOURCE_RANGE
 
 static NTSTATUS SvmCollectContextResources(
     _In_ const SVM_PROCESSOR_CONTEXT* Context,
-    _Out_writes_(16) SVM_RESOURCE_RANGE* Ranges
+    _Out_writes_(18) SVM_RESOURCE_RANGE* Ranges
     )
 {
     if (Context == nullptr || Ranges == nullptr ||
         !Context->AffinityVerified || !Context->VmcbVerified || !Context->HostStateVmcbVerified ||
-        !Context->Npt.Verified || !Context->NptConnected ||
         !Context->GuestMemory.Verified ||
         Context->Vmcb == nullptr || Context->HostStateVmcb == nullptr || Context->Hsave == nullptr ||
         Context->Iopm == nullptr || Context->Msrpm == nullptr ||
+#if SVM_SVM_ONLY_MODE
+        Context->NptConnected ||
+#else
+        !Context->Npt.Verified || !Context->NptConnected ||
         Context->Npt.Pml4 == nullptr || Context->Npt.Pdpt == nullptr ||
         Context->Npt.Pd == nullptr || Context->Npt.Pt == nullptr ||
+#endif
         Context->GuestMemory.Pml4 == nullptr || Context->GuestMemory.Pdpt == nullptr ||
         Context->GuestMemory.Pd == nullptr || Context->GuestMemory.Pt == nullptr ||
         Context->GuestMemory.CodePage == nullptr || Context->GuestMemory.StackPage == nullptr ||
-        Context->GuestMemory.IdtPage == nullptr)
+        Context->GuestMemory.IdtPage == nullptr || Context->GuestMemory.TestOriginalPage == nullptr ||
+        Context->GuestMemory.TestShadowPage == nullptr)
         return STATUS_INVALID_PARAMETER;
 
-    PVOID addresses[16] = {
+    PVOID addresses[] = {
         Context->Vmcb, Context->HostStateVmcb, Context->Hsave, Context->Iopm, Context->Msrpm,
+#if !SVM_SVM_ONLY_MODE
         Context->Npt.Pml4, Context->Npt.Pdpt, Context->Npt.Pd, Context->Npt.Pt,
+#endif
         Context->GuestMemory.Pml4, Context->GuestMemory.Pdpt,
         Context->GuestMemory.Pd, Context->GuestMemory.Pt,
         Context->GuestMemory.CodePage, Context->GuestMemory.StackPage,
-        Context->GuestMemory.IdtPage
+        Context->GuestMemory.IdtPage, Context->GuestMemory.TestOriginalPage,
+        Context->GuestMemory.TestShadowPage
     };
-    ULONG64 expectedPa[16] = {
+    ULONG64 expectedPa[] = {
         (ULONG64)Context->VmcbPhysicalAddress.QuadPart,
         (ULONG64)Context->HostStateVmcbPhysicalAddress.QuadPart,
         (ULONG64)Context->HsavePhysicalAddress.QuadPart,
         (ULONG64)Context->IopmPhysicalAddress.QuadPart,
         (ULONG64)Context->MsrpmPhysicalAddress.QuadPart,
+#if !SVM_SVM_ONLY_MODE
         (ULONG64)Context->Npt.Pml4PhysicalAddress.QuadPart,
         (ULONG64)Context->Npt.PdptPhysicalAddress.QuadPart,
         (ULONG64)Context->Npt.PdPhysicalAddress.QuadPart,
         (ULONG64)Context->Npt.PtPhysicalAddress.QuadPart,
+#endif
         (ULONG64)Context->GuestMemory.Pml4HostPa.QuadPart,
         (ULONG64)Context->GuestMemory.PdptHostPa.QuadPart,
         (ULONG64)Context->GuestMemory.PdHostPa.QuadPart,
         (ULONG64)Context->GuestMemory.PtHostPa.QuadPart,
         (ULONG64)Context->GuestMemory.CodeHostPa.QuadPart,
         (ULONG64)Context->GuestMemory.StackHostPa.QuadPart,
-        (ULONG64)Context->GuestMemory.IdtHostPa.QuadPart
+        (ULONG64)Context->GuestMemory.IdtHostPa.QuadPart,
+        (ULONG64)Context->GuestMemory.TestOriginalHostPa.QuadPart,
+        (ULONG64)Context->GuestMemory.TestShadowHostPa.QuadPart
     };
-    SIZE_T sizes[16] = {
+    SIZE_T sizes[] = {
         0x1000, 0x1000, 0x1000, SVM_IOPM_SIZE, SVM_MSRPM_SIZE,
+#if !SVM_SVM_ONLY_MODE
         0x1000, 0x1000, 0x1000, 0x1000,
-        0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000
+#endif
+        0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000
     };
+
+    if (RTL_NUMBER_OF(addresses) != RTL_NUMBER_OF(expectedPa) ||
+        RTL_NUMBER_OF(addresses) != RTL_NUMBER_OF(sizes) ||
+        RTL_NUMBER_OF(addresses) > 18)
+        return STATUS_DATA_ERROR;
 
     for (ULONG i = 0; i < RTL_NUMBER_OF(addresses); ++i)
     {
@@ -691,8 +710,14 @@ static NTSTATUS SvmCollectContextResources(
 
 static NTSTATUS SvmVerifyAllProcessorResourceRanges(ULONG ProcessorCount)
 {
-    SVM_RESOURCE_RANGE current[16] = {};
-    SVM_RESOURCE_RANGE previous[16] = {};
+    SVM_RESOURCE_RANGE current[18] = {};
+    SVM_RESOURCE_RANGE previous[18] = {};
+    const ULONG rangeCount =
+#if SVM_SVM_ONLY_MODE
+        14;
+#else
+        18;
+#endif
 
     if (ProcessorCount == 0 || ProcessorCount > SVM_MAX_PROCESSORS ||
         g_ProcessorContextCount != ProcessorCount)
@@ -710,9 +735,9 @@ static NTSTATUS SvmVerifyAllProcessorResourceRanges(ULONG ProcessorCount)
             if (!NT_SUCCESS(status))
                 return status;
 
-            for (ULONG a = 0; a < 16; ++a)
+            for (ULONG a = 0; a < rangeCount; ++a)
             {
-                for (ULONG b = (j == i ? a + 1 : 0); b < 16; ++b)
+                for (ULONG b = (j == i ? a + 1 : 0); b < rangeCount; ++b)
                 {
                     const ULONG64 aEnd = current[a].Base + current[a].Size;
                     const ULONG64 bEnd = previous[b].Base + previous[b].Size;
@@ -723,8 +748,8 @@ static NTSTATUS SvmVerifyAllProcessorResourceRanges(ULONG ProcessorCount)
         }
     }
 
-    SVM_TRACE("[SVM] Resource integrity: %lu/%lu CPU contexts; 16 ranges per CPU aligned, physically consistent and non-overlapping\n",
-        ProcessorCount, ProcessorCount);
+    SVM_TRACE("[SVM] Resource integrity: %lu/%lu CPU contexts; %lu ranges per CPU aligned, physically consistent and non-overlapping\\n",
+        ProcessorCount, ProcessorCount, rangeCount);
     return STATUS_SUCCESS;
 }
 
