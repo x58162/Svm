@@ -2139,6 +2139,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 
     BOOLEAN hsaveWritten = FALSE;
     BOOLEAN eferWritten = FALSE;
+    BOOLEAN vmrunWrapperEntered = FALSE;
     const ULONG64 hostCr2 = __readcr2();
     NTSTATUS entryException = STATUS_SUCCESS;
     KIRQL oldIrql = PASSIVE_LEVEL;
