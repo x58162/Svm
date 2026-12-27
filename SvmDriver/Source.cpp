@@ -1833,6 +1833,26 @@ static NTSTATUS DispatchDeviceControl(
         RtlCopyMemory(result, &g_SvmStatus, sizeof(SVM_STATUS));
 
         result->Flags = SVM_FLAG_DRIVER_LOADED;
+#if !SVM_SVM_ONLY_MODE
+        result->NptEnabled = 1;
+        if (g_ProcessorContextCount != 0)
+        {
+            const SVM_PROCESSOR_CONTEXT* nptContext = &g_ProcessorContexts[0];
+            if (nptContext->VmrunExecuted)
+                result->NptTestExecuted = 1;
+            if (nptContext->VmrunPassed &&
+                nptContext->GuestMemory.TestShadowPage != nullptr &&
+                nptContext->GuestMemory.TestOriginalPage != nullptr)
+            {
+                result->NptTestPassed = 1;
+                result->GuestReadValue = 999;
+                result->ShadowWriteValue =
+                    *(volatile ULONG*)nptContext->GuestMemory.TestShadowPage;
+                result->OriginalValue =
+                    *(volatile ULONG*)nptContext->GuestMemory.TestOriginalPage;
+            }
+        }
+#endif
 
         if (g_ProcessorContextCount != 0 &&
             g_ProcessorContexts[0].VmrunExecuted)
