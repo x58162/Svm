@@ -33,10 +33,10 @@ SvmVmloadRaw PROC
     ret
 SvmVmloadRaw ENDP
 
-; VOID SvmVmrunInstructionRaw(ULONG64 VmcbPhysicalAddress)
-; Preserve the Windows x64 nonvolatile GPRs. The current smoke guest only
-; changes EAX before VMMCALL; no SIMD instructions are present in its payload.
-; VMRUN's implicit operand is RAX and the host RAX is restored on VMEXIT.
+; VOID SvmVmrunInstructionRaw(ULONG64 GuestVmcbPA, ULONG64 HostStateVmcbPA)
+; Save host VMLOAD/VMSAVE-managed state, load Guest state, enter the Guest,
+; then restore the host's additional state before returning to Windows.
+; The current smoke payload does not use SIMD/FPU state.
 SvmVmrunInstructionRaw PROC FRAME
     push    rbx
     .pushreg rbx
@@ -56,10 +56,22 @@ SvmVmrunInstructionRaw PROC FRAME
     .pushreg r15
     .endprolog
 
-    mov     rax, rcx
-    db      0Fh, 01h, 0DDh       ; CLGI - block interrupts across host/guest transition
+    mov     r10, rcx            ; Guest VMCB physical address
+    mov     r11, rdx            ; Host additional-state save VMCB physical address
+    db      0Fh, 01h, 0DDh       ; CLGI - block maskable interrupts across transition
+
+    mov     rax, r11
+    db      0Fh, 01h, 0DBh       ; VMSAVE RAX - save host FS/GS/TR/LDTR + syscall state
+
+    mov     rax, r10
+    db      0Fh, 01h, 0DAh       ; VMLOAD RAX - load Guest FS/GS/TR/LDTR + syscall state
+
+    mov     rax, r10
     db      0Fh, 01h, 0D8h       ; VMRUN RAX
-    db      0Fh, 01h, 0DCh       ; STGI - VMEXIT clears GIF; restore host interrupt delivery
+
+    mov     rax, r11
+    db      0Fh, 01h, 0DAh       ; VMLOAD RAX - restore host additional state
+    db      0Fh, 01h, 0DCh       ; STGI - restore host interrupt delivery
 
     pop     r15
     pop     r14
