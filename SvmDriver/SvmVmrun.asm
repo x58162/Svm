@@ -1,8 +1,7 @@
-; Split AMD64 SVM instruction wrappers.
-; The isolated smoke guest executes only MOV EAX,imm32 followed by VMMCALL.
-; VMRUN does not switch the XMM register file, and this payload never uses
-; SIMD state. Avoid touching XMM/FPU state in kernel mode: Windows requires
-; explicit extended-processor-state management for kernel SIMD use.
+; AMD64 SVM instruction wrappers.
+; The isolated Guest payload uses integer MOV/CMP/store/VMMCALL/HLT only.
+; It does not use SIMD/FPU or VMLOAD-managed segment/syscall state. Avoid
+; touching XMM/FPU state in kernel mode without Windows extended-state APIs.
 
 .code
 PUBLIC SvmWriteCr2Raw
@@ -33,7 +32,7 @@ SvmVmloadRaw PROC
     ret
 SvmVmloadRaw ENDP
 
-; VOID SvmVmrunInstructionRaw(ULONG64 GuestVmcbPA, ULONG64 ReservedHostStateVmcbPA)
+; VOID SvmVmrunInstructionRaw(ULONG64 GuestVmcbPA)
 ;
 ; This wrapper is intentionally limited to the audited leaf-only Guest payload:
 ; MOV/CMP/store/VMMCALL/HLT. That payload never reads or writes FS/GS/TR/LDTR,
