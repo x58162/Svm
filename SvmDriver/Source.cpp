@@ -610,14 +610,33 @@ SvmVmrunPreflight(
         return STATUS_DATA_ERROR;
 #endif
 
-    // Confirm the Guest code page still contains the exact MOV EAX; VMMCALL
-    // sequence and that its execution page is executable through both walks.
+    // Revalidate the exact staged instruction stream before entry. In NPT
+    // mode the embedded absolute address must be the dedicated test GVA.
+#if SVM_SVM_ONLY_MODE
     static const UCHAR expectedPayload[] = {
         0xB8, 0x53, 0x56, 0x4D, 0x31, 0x0F, 0x01, 0xD9
     };
     if (RtlCompareMemory(Context->GuestMemory.CodePage,
             expectedPayload, sizeof(expectedPayload)) != sizeof(expectedPayload))
         return STATUS_DATA_ERROR;
+#else
+    static const UCHAR expectedNptTail[] = {
+        0x8B, 0x08, 0x81, 0xF9, 0xE7, 0x03, 0, 0, 0x75, 0x0F,
+        0xC7, 0x00, 0x09, 0x03, 0, 0, 0xB8, 0x53, 0x56, 0x4D, 0x31,
+        0x0F, 0x01, 0xD9, 0xF4, 0xB8, 0, 0, 0, 0, 0x0F, 0x01, 0xD9, 0xF4
+    };
+    ULONG64 payloadTargetGva = 0;
+    RtlCopyMemory(&payloadTargetGva,
+        static_cast<const UCHAR*>(Context->GuestMemory.CodePage) + 2,
+        sizeof(payloadTargetGva));
+    if (static_cast<const UCHAR*>(Context->GuestMemory.CodePage)[0] != 0x48 ||
+        static_cast<const UCHAR*>(Context->GuestMemory.CodePage)[1] != 0xB8 ||
+        payloadTargetGva != Context->GuestMemory.TestDataGva ||
+        RtlCompareMemory(
+            static_cast<const UCHAR*>(Context->GuestMemory.CodePage) + 10,
+            expectedNptTail, sizeof(expectedNptTail)) != sizeof(expectedNptTail))
+        return STATUS_DATA_ERROR;
+#endif
 
 #if SVM_SVM_ONLY_MODE
     DbgPrint("[SVM][PREFLIGHT] PASS: CPU/SVM/NRIPS, identity GPA=HPA Guest paging, CPU affinity, VMCB/HSAVE, intercepts, Guest state and VMMCALL payload; NestedPaging=OFF\\n");
@@ -1456,12 +1475,34 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     if (!NT_SUCCESS(status))
         return status;
 
+#if !SVM_SVM_ONLY_MODE
+    // A valid SVM1 signature means Guest read 999 before writing 777.
+    // Verify the physical shadow backing changed while the host-only original
+    // page remained 100; this is the first end-to-end NPT data-path assertion.
+    const ULONG shadowValue = *(volatile ULONG*)context->GuestMemory.TestShadowPage;
+    const ULONG originalValue = *(volatile ULONG*)context->GuestMemory.TestOriginalPage;
+    if (shadowValue != 777 || originalValue != 100)
+    {
+        DbgPrint("[SVM][NPT][TEST] FAIL: shadow=%lu expected=777 original=%lu expected=100\n",
+            shadowValue, originalValue);
+        return STATUS_DATA_ERROR;
+    }
+    DbgPrint("[SVM][NPT][TEST] PASS: Guest read 999 via GVA 0x%llX; Guest wrote 777 to shadow HPA 0x%llX; original HPA remains 100\n",
+        (unsigned long long)context->GuestMemory.TestDataGva,
+        (unsigned long long)context->GuestMemory.TestShadowHostPa.QuadPart);
+#endif
+
     context->VmrunPassed = TRUE;
+#if SVM_SVM_ONLY_MODE
     SVM_EVENT("[SVM][VMRUN] PASS CPU G%u:N%u Exit=VMMCALL GuestRAX=0x%08X NextRIP=0x%llX; Host EFER/VM_HSAVE_PA restored\n",
         context->ProcessorNumber.Group,
         context->ProcessorNumber.Number,
         SVM_GUEST_VMMCALL_SIGNATURE,
         (unsigned long long)guestNextRip);
+#else
+    SVM_EVENT("[SVM][NPT] PASS CPU G%u:N%u NestedPaging=ON GuestRead=999 ShadowWrite=777 Original=100; VMMCALL exit and Host MSR restore PASS\n",
+        context->ProcessorNumber.Group, context->ProcessorNumber.Number);
+#endif
     return STATUS_SUCCESS;
 #endif // SVM_ENABLE_EXPERIMENTAL_VMRUN
 }
