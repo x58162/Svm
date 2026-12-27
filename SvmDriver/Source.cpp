@@ -1579,6 +1579,10 @@ static NTSTATUS PrepareProcessRangeSnapshot(
         Request->Address == 0 ||
         Request->Address > (ULONG64)MmHighestUserAddress ||
         Request->Length - 1 > ((ULONG64)MmHighestUserAddress - Request->Address) ||
+        // A 32-bit Guest test must fit wholly inside the requested byte range.
+        // Reject short ranges before the later Length - sizeof(ULONG) bound
+        // check, which would otherwise underflow for Length < 4.
+        (Request->TestAddress != 0 && Request->Length < sizeof(ULONG)) ||
         Context->TargetRangeMdl != nullptr ||
         !Context->GuestMemory.Verified || !Context->Npt.Verified ||
         !Context->NptConnected)
