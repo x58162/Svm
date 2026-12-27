@@ -693,10 +693,14 @@ static NTSTATUS SvmCollectContextResources(
         0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000, 0x1000
     };
 
-    if (RTL_NUMBER_OF(addresses) != RTL_NUMBER_OF(expectedPa) ||
-        RTL_NUMBER_OF(addresses) != RTL_NUMBER_OF(sizes) ||
-        RTL_NUMBER_OF(addresses) > 18)
-        return STATUS_DATA_ERROR;
+    // These are compile-time array-shape invariants. Keeping them out of
+    // a runtime if() avoids MSVC C4127 (/WX) on constant expressions.
+    static_assert(RTL_NUMBER_OF(addresses) == RTL_NUMBER_OF(expectedPa),
+        "Resource address/PA array size mismatch");
+    static_assert(RTL_NUMBER_OF(addresses) == RTL_NUMBER_OF(sizes),
+        "Resource address/size array mismatch");
+    static_assert(RTL_NUMBER_OF(addresses) <= 18,
+        "Resource range capacity exceeded");
 
     for (ULONG i = 0; i < RTL_NUMBER_OF(addresses); ++i)
     {
