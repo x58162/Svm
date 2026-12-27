@@ -1745,7 +1745,6 @@ static NTSTATUS PrepareProcessRangeSnapshot(
             sizeof(Request->ExpectedValue));
         RtlCopyMemory(&guestPayload[22], &Request->ReplacementValue,
             sizeof(Request->ReplacementValue));
-        RtlCopyMemory(&Context->GuestMemory.CodePage, &Context->GuestMemory.CodePage, 0);
         RtlCopyMemory(Context->GuestMemory.CodePage, guestPayload,
             sizeof(guestPayload));
         Context->GuestMemory.GuestPayloadVerified =
