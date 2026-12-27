@@ -126,6 +126,7 @@ int main(int argc, char** argv)
     const bool requestRangeTest =
         (argc == 8 && std::strcmp(argv[1], "--map-range-test") == 0);
     bool rangeRunBlocked = false;
+    bool rangeRunSkipped = false;
     SVM_PROCESS_RANGE_REQUEST rangeRequest = {};
     if (requestRangeMap || requestRangeTest)
     {
@@ -260,6 +261,17 @@ int main(int argc, char** argv)
 
     if (success && requestRangeTest)
     {
+        printf("\n[WARNING] This runs Guest code on CPU 0 and writes only to the mapped Shadow page.\n");
+        printf("Type RUN PROCESS RANGE TEST CPU0 to continue: ");
+        char rangeConfirmation[48] = {};
+        std::cin.getline(rangeConfirmation, sizeof(rangeConfirmation));
+        if (std::strcmp(rangeConfirmation, "RUN PROCESS RANGE TEST CPU0") != 0)
+        {
+            rangeRunSkipped = true;
+            printf("[SKIP] Range Guest execution was not confirmed; no VMRUN requested.\n");
+        }
+        else
+        {
         DWORD bytesReturned = 0;
         ZeroMemory(&status, sizeof(status));
         const BOOL runOk = DeviceIoControl(
@@ -307,6 +319,7 @@ int main(int argc, char** argv)
                 printf("[OK] Range Guest test verified: read=%lu shadow=%lu original=%lu\n",
                     status.GuestReadValue, status.ShadowWriteValue, status.OriginalValue);
             }
+        }
         }
     }
 
@@ -387,6 +400,8 @@ int main(int argc, char** argv)
     printf("\n========================================\n");
     if (rangeRunBlocked)
         printf("       RANGE PREPARED; VMRUN BLOCKED\n");
+    else if (rangeRunSkipped)
+        printf("       RANGE PREPARED; GUEST NOT EXECUTED\n");
     else if (requestRangeMap)
         printf("       RANGE MAPPING PREPARED; GUEST NOT EXECUTED\n");
     else
