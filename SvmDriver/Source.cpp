@@ -82,6 +82,11 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     ULONG TargetRangePageCount;
     ULONG TargetRangeMappedPageCount;
     SVM_PROCESS_RANGE_PAGE TargetRangePages[SVM_PROCESS_RANGE_MAX_PAGES];
+    BOOLEAN RangeTestEnabled;
+    ULONG64 RangeTestAddress;
+    ULONG RangeTestOffset;
+    ULONG RangeTestExpectedValue;
+    ULONG RangeTestReplacementValue;
     BOOLEAN NptWriteFaultExpected;
     BOOLEAN NptFaultObserved;
     ULONG64 NptFaultInfo1;
@@ -146,6 +151,11 @@ static VOID ReleaseTargetProcessRange(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
     Context->TargetRangeBaseVa = 0;
     Context->TargetRangePageCount = 0;
     Context->TargetRangeMappedPageCount = 0;
+    Context->RangeTestEnabled = FALSE;
+    Context->RangeTestAddress = 0;
+    Context->RangeTestOffset = 0;
+    Context->RangeTestExpectedValue = 0;
+    Context->RangeTestReplacementValue = 0;
 }
 
 static VOID FreeProcessorContexts()
@@ -1685,6 +1695,76 @@ static NTSTATUS PrepareProcessRangeSnapshot(
             (unsigned long long)resolvedHpa);
     }
 
+    // Optional range-specific Guest payload: it dereferences the requested
+    // Process VA in the isolated Guest page tables, compares the shadow word,
+    // writes only the shadow mapping, then exits through VMMCALL.
+    if (Request->TestAddress != 0)
+    {
+        const ULONG64 testAddress = Request->TestAddress;
+        if ((testAddress & (sizeof(ULONG) - 1)) != 0 ||
+            testAddress < Request->Address ||
+            testAddress > (Request->Address + Request->Length - sizeof(ULONG)) ||
+            ((testAddress & (SVM_GUEST_PAGE_SIZE - 1)) >
+                (SVM_GUEST_PAGE_SIZE - sizeof(ULONG))))
+            return STATUS_INVALID_PARAMETER;
+
+        const ULONG64 pageDelta = (testAddress - baseVa) / SVM_GUEST_PAGE_SIZE;
+        const ULONG pageOffset = (ULONG)(testAddress & (SVM_GUEST_PAGE_SIZE - 1));
+        if (pageDelta >= pageCount ||
+            Context->TargetRangePages[pageDelta].ShadowPage == nullptr)
+            return STATUS_INVALID_PARAMETER;
+
+        PVOID originalWordVa = (PUCHAR)systemVa +
+            ((ULONG)pageDelta * SVM_GUEST_PAGE_SIZE) + pageOffset;
+        const ULONG observed = *(volatile ULONG*)originalWordVa;
+        if (observed != Request->ExpectedValue)
+        {
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] RANGE TEST expected=%lu observed=%lu VA=0x%llX\n",
+                Request->ExpectedValue, observed,
+                (unsigned long long)testAddress);
+            return STATUS_DATA_ERROR;
+        }
+
+        UCHAR guestPayload[SVM_GUEST_TEST_PAYLOAD_SIZE] = {};
+        static const UCHAR payloadTemplate[SVM_GUEST_TEST_PAYLOAD_SIZE] = {
+            0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, imm64
+            0x8B, 0x08,                   // mov ecx, [rax]
+            0x81, 0xF9, 0,0,0,0,         // cmp ecx, imm32
+            0x75, 0x0F,                   // jne failure block
+            0xC7, 0x00, 0,0,0,0,         // mov dword ptr [rax], imm32
+            0xB8, 0x53, 0x56, 0x4D, 0x31,// mov eax, "SVM1"
+            0x0F, 0x01, 0xD9,             // vmmcall
+            0xF4,                         // hlt
+            0xB8, 0,0,0,0,               // failure: xor-result marker
+            0x0F, 0x01, 0xD9,             // vmmcall
+            0xF4                          // hlt
+        };
+        RtlCopyMemory(guestPayload, payloadTemplate, sizeof(guestPayload));
+        RtlCopyMemory(&guestPayload[2], &testAddress, sizeof(testAddress));
+        RtlCopyMemory(&guestPayload[14], &Request->ExpectedValue,
+            sizeof(Request->ExpectedValue));
+        RtlCopyMemory(&guestPayload[22], &Request->ReplacementValue,
+            sizeof(Request->ReplacementValue));
+        RtlCopyMemory(&Context->GuestMemory.CodePage, &Context->GuestMemory.CodePage, 0);
+        RtlCopyMemory(Context->GuestMemory.CodePage, guestPayload,
+            sizeof(guestPayload));
+        Context->GuestMemory.GuestPayloadVerified =
+            RtlCompareMemory(Context->GuestMemory.CodePage, guestPayload,
+                sizeof(guestPayload)) == sizeof(guestPayload);
+        if (!Context->GuestMemory.GuestPayloadVerified)
+            return STATUS_DATA_ERROR;
+
+        Context->RangeTestEnabled = TRUE;
+        Context->RangeTestAddress = testAddress;
+        Context->RangeTestOffset = (ULONG)(pageDelta * SVM_GUEST_PAGE_SIZE) +
+            pageOffset;
+        Context->RangeTestExpectedValue = Request->ExpectedValue;
+        Context->RangeTestReplacementValue = Request->ReplacementValue;
+        SVM_EVENT("[SVM][NPT][PROCESS] RANGE GUEST PAYLOAD PASS VA=0x%llX page=%lu offset=0x%X expected=%lu replacement=%lu; payload staged only, VMRUN not executed\n",
+            (unsigned long long)testAddress, (ULONG)pageDelta, pageOffset,
+            Request->ExpectedValue, Request->ReplacementValue);
+    }
+
     KeMemoryBarrier();
     SVM_EVENT("[SVM][NPT][PROCESS] RANGE VERIFY PASS PID=%lu VA=0x%llX Length=0x%X Pages=%lu; page-table and NPT translations verified; host shadow isolation verified; VMRUN not executed\n",
         Request->ProcessId, (unsigned long long)Request->Address,
@@ -2227,6 +2307,49 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return status;
 
 #if !SVM_SVM_ONLY_MODE
+    if (context->RangeTestEnabled)
+    {
+        if (context->TargetRangeMdl == nullptr ||
+            context->TargetRangeSystemVa == nullptr ||
+            context->RangeTestAddress < context->TargetRangeBaseVa ||
+            context->RangeTestOffset >=
+                (context->TargetRangePageCount * SVM_GUEST_PAGE_SIZE))
+            return STATUS_INVALID_DEVICE_STATE;
+
+        const ULONG pageIndex = context->RangeTestOffset /
+            (ULONG)SVM_GUEST_PAGE_SIZE;
+        const ULONG pageOffset = context->RangeTestOffset &
+            (ULONG)(SVM_GUEST_PAGE_SIZE - 1);
+        if (pageIndex >= context->TargetRangeMappedPageCount ||
+            context->TargetRangePages[pageIndex].ShadowPage == nullptr ||
+            context->Vmcb->StateSave.Rax != SVM_GUEST_TEST_SIGNATURE)
+        {
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] RANGE GUEST exit/signature validation failed ExitCode=0x%llX RAX=0x%llX\n",
+                (unsigned long long)context->Vmcb->Control.ExitCode,
+                (unsigned long long)context->Vmcb->StateSave.Rax);
+            return STATUS_DATA_ERROR;
+        }
+
+        const ULONG shadowValue = *(volatile ULONG*)(
+            (PUCHAR)context->TargetRangePages[pageIndex].ShadowPage + pageOffset);
+        const ULONG originalValue = *(volatile ULONG*)(
+            (PUCHAR)context->TargetRangeSystemVa + context->RangeTestOffset);
+        if (shadowValue != context->RangeTestReplacementValue ||
+            originalValue != context->RangeTestExpectedValue)
+        {
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] RANGE GUEST isolation shadow=%lu expected=%lu original=%lu expected=%lu\n",
+                shadowValue, context->RangeTestReplacementValue,
+                originalValue, context->RangeTestExpectedValue);
+            return STATUS_DATA_ERROR;
+        }
+
+        context->VmrunPassed = TRUE;
+        SVM_EVENT("[SVM][NPT][PROCESS][GUEST] PASS VA=0x%llX Shadow=%lu Original=%lu unchanged; Guest VMMCALL verified; Host MSR restore PASS\n",
+            (unsigned long long)context->RangeTestAddress,
+            shadowValue, originalValue);
+        return STATUS_SUCCESS;
+    }
+
     const ULONG64 pageOffset = context->TargetProcessAddress &
         (SVM_GUEST_PAGE_SIZE - 1);
     const ULONG shadowValue =
