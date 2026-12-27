@@ -1031,6 +1031,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     if (context->VmrunExecuted)
         return STATUS_DEVICE_BUSY;
 
+    DbgPrint("[SVM][VMRUN][STAGE 1] validating guest state and VMCB preparation\n");
     NTSTATUS status = ValidatePreparedGuestState(context);
     if (NT_SUCCESS(status))
     {
@@ -1061,6 +1062,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return STATUS_UNSUCCESSFUL;
     }
 
+    DbgPrint("[SVM][VMRUN][STAGE 2] CPU affinity confirmed G%u:N%u\n", currentProcessor.Group, currentProcessor.Number);
     // Run the consolidated, read-only preflight on the exact pinned CPU.
     // No SVM MSR is changed and no SVM instruction is issued unless every
     // software/CPUID/NPT/Guest-state condition passes.
@@ -1072,6 +1074,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return status;
     }
 
+    DbgPrint("[SVM][VMRUN][STAGE 3] read-only CPU/SVM/NPT preflight passed\n");
     // Read the SVM MSRs on the pinned target CPU. Never replace an active
     // SVM owner's HSAVE pointer or inherit an already-enabled SVME context.
     ULONG64 originalEfer = 0;
@@ -1131,6 +1134,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     context->Vmcb->StateSave.Rax = 0;
     context->Vmcb->StateSave.Rflags = 0x2;
 
+    DbgPrint("[SVM][VMRUN][STAGE 4] VM_CR=0x%llX EFER=0x%llX VM_HSAVE_PA=0x%llX VMCB_PA=0x%llX HSAVE_PA=0x%llX\n", (unsigned long long)vmCr, (unsigned long long)originalEfer, (unsigned long long)originalHsavePa, (unsigned long long)vmcbPa, (unsigned long long)hsavePa);
     BOOLEAN hsaveWritten = FALSE;
     BOOLEAN eferWritten = FALSE;
     const ULONG64 hostCr2 = __readcr2();
@@ -1262,6 +1266,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         (unsigned long long)context->Vmcb->StateSave.Rip,
         (unsigned long long)context->Vmcb->Control.NextRip);
 
+    DbgPrint("[SVM][VMEXIT][RAW] ExitCode=0x%llX ExitInfo1=0x%llX ExitInfo2=0x%llX ExitIntInfo=0x%llX GuestRAX=0x%llX GuestRIP=0x%llX NextRIP=0x%llX\n", (unsigned long long)context->Vmcb->Control.ExitCode, (unsigned long long)context->Vmcb->Control.ExitInfo1, (unsigned long long)context->Vmcb->Control.ExitInfo2, (unsigned long long)context->Vmcb->Control.ExitInterruptInfo, (unsigned long long)context->Vmcb->StateSave.Rax, (unsigned long long)context->Vmcb->StateSave.Rip, (unsigned long long)context->Vmcb->Control.NextRip);
     ULONG64 guestNextRip = 0;
     status = SvmVmcbValidateVmmcallExit(context->Vmcb, &guestNextRip);
     if (!NT_SUCCESS(status))
