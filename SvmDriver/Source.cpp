@@ -97,6 +97,7 @@ static VOID ReleaseTargetProcessPage(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
         Context->TargetPageMdl = nullptr;
     }
     Context->TargetPageSystemVa = nullptr;
+    Context->NptWriteFaultExpected = FALSE;
     Context->TargetProcessId = 0;
     Context->TargetProcessAddress = 0;
 }
@@ -147,6 +148,14 @@ static VOID FreeProcessorContexts()
         context->NptConnected = FALSE;
         context->VmrunExecuted = FALSE;
         context->VmrunPassed = FALSE;
+        context->NptWriteFaultExpected = FALSE;
+        context->NptFaultObserved = FALSE;
+        context->NptFaultInfo1 = 0;
+        context->NptFaultGpa = 0;
+        context->NptFaultGuestRip = 0;
+        context->LastNptValueOffset = 0;
+        context->LastNptShadowValue = 0;
+        context->LastNptOriginalValue = 0;
         RtlZeroMemory(&context->ProcessorNumber, sizeof(context->ProcessorNumber));
     }
     g_ProcessorContextCount = 0;
@@ -2184,6 +2193,13 @@ static NTSTATUS DispatchDeviceControl(
     else if (controlCode == IOCTL_SVM_RUN_VMRUN)
     {
         // The worker has a compile-time fail-closed branch before any SVM MSR access.
+        if (g_ProcessorContextCount != 0)
+        {
+            g_ProcessorContexts[0].NptFaultObserved = FALSE;
+            g_ProcessorContexts[0].NptFaultInfo1 = 0;
+            g_ProcessorContexts[0].NptFaultGpa = 0;
+            g_ProcessorContexts[0].NptFaultGuestRip = 0;
+        }
         SVM_EVENT("[SVM][IOCTL] IOCTL_SVM_RUN_VMRUN received; safety gate evaluated by worker\n");
         status = RunSingleCpuVmrunSmokeTest();
         SVM_EVENT("[SVM][IOCTL] VMRUN request returned NTSTATUS=0x%08X\n", status);
