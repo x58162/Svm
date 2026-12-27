@@ -46,6 +46,20 @@ SvmGuestMemoryFree(_Inout_ PSVM_GUEST_MEMORY_CONTEXT Context)
 
     PAGED_CODE();
 
+    if (Context->AdditionalTablePages.Flink != nullptr &&
+        Context->AdditionalTablePages.Blink != nullptr)
+    {
+        while (!IsListEmpty(&Context->AdditionalTablePages))
+        {
+            PLIST_ENTRY link = RemoveHeadList(&Context->AdditionalTablePages);
+            PSVM_GUEST_TABLE_ALLOCATION node =
+                CONTAINING_RECORD(link, SVM_GUEST_TABLE_ALLOCATION, Link);
+            if (node->VirtualAddress != nullptr)
+                MmFreeContiguousMemory(node->VirtualAddress);
+            ExFreePoolWithTag(node, 'tGvS');
+        }
+    }
+
     if (Context->TestShadowPage != nullptr)
         MmFreeContiguousMemory(Context->TestShadowPage);
     if (Context->TestOriginalPage != nullptr)
@@ -68,6 +82,119 @@ SvmGuestMemoryFree(_Inout_ PSVM_GUEST_MEMORY_CONTEXT Context)
     RtlZeroMemory(Context, sizeof(*Context));
 }
 
+static PSVM_GUEST_PAGE_TABLE
+SvmGuestFindTableByGpa(
+    _In_ const SVM_GUEST_MEMORY_CONTEXT* Context,
+    _In_ ULONG64 GuestPhysicalAddress
+    )
+{
+    const ULONG64 pageGpa = GuestPhysicalAddress & SVM_GUEST_ADDRESS_MASK;
+    if (pageGpa == Context->Pml4Gpa) return Context->Pml4;
+    if (pageGpa == Context->PdptGpa) return Context->Pdpt;
+    if (pageGpa == Context->PdGpa) return Context->Pd;
+    if (pageGpa == Context->PtGpa) return Context->Pt;
+
+    if (Context->AdditionalTablePages.Flink == nullptr ||
+        Context->AdditionalTablePages.Blink == nullptr)
+        return nullptr;
+
+    for (PLIST_ENTRY link = Context->AdditionalTablePages.Flink;
+         link != &Context->AdditionalTablePages; link = link->Flink)
+    {
+        PSVM_GUEST_TABLE_ALLOCATION node =
+            CONTAINING_RECORD(link, SVM_GUEST_TABLE_ALLOCATION, Link);
+        if (node->GuestPhysicalAddress == pageGpa)
+            return node->VirtualAddress;
+    }
+    return nullptr;
+}
+
+static NTSTATUS
+SvmGuestAllocateDynamicTable(
+    _Inout_ PSVM_GUEST_MEMORY_CONTEXT Context,
+    _Inout_ PSVM_NPT_CONTEXT Npt,
+    _Out_ PSVM_GUEST_PAGE_TABLE* Table,
+    _Out_ PULONG64 GuestPhysicalAddress
+    )
+{
+    if (Context == nullptr || Npt == nullptr || Table == nullptr ||
+        GuestPhysicalAddress == nullptr || Context->IdentityMap ||
+        !Npt->Verified)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    const ULONG64 limit = Context->GuestGpaBase + SVM_GUEST_GPA_STRIDE;
+    if (Context->NextDynamicGpa > limit - SVM_GUEST_PAGE_SIZE)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    auto node = static_cast<PSVM_GUEST_TABLE_ALLOCATION>(
+        ExAllocatePoolWithTag(NonPagedPoolNx, sizeof(SVM_GUEST_TABLE_ALLOCATION), 'tGvS'));
+    if (node == nullptr)
+        return STATUS_INSUFFICIENT_RESOURCES;
+    RtlZeroMemory(node, sizeof(*node));
+
+    PVOID page = nullptr;
+    PHYSICAL_ADDRESS hostPa = {};
+    NTSTATUS status = SvmGuestAllocatePage(&page, &hostPa);
+    if (!NT_SUCCESS(status))
+    {
+        ExFreePoolWithTag(node, 'tGvS');
+        return status;
+    }
+
+    const ULONG64 guestPa = Context->NextDynamicGpa;
+    status = SvmNptMapPage(Npt, guestPa, hostPa,
+        SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER);
+    if (!NT_SUCCESS(status))
+    {
+        MmFreeContiguousMemory(page);
+        ExFreePoolWithTag(node, 'tGvS');
+        return status;
+    }
+
+    node->VirtualAddress = static_cast<PSVM_GUEST_PAGE_TABLE>(page);
+    node->HostPhysicalAddress = hostPa;
+    node->GuestPhysicalAddress = guestPa;
+    InsertTailList(&Context->AdditionalTablePages, &node->Link);
+    Context->NextDynamicGpa += SVM_GUEST_PAGE_SIZE;
+
+    *Table = node->VirtualAddress;
+    *GuestPhysicalAddress = guestPa;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+SvmGuestGetOrCreateChildTable(
+    _Inout_ PSVM_GUEST_MEMORY_CONTEXT Context,
+    _Inout_ PSVM_NPT_CONTEXT Npt,
+    _Inout_ PSVM_GUEST_PAGE_TABLE Parent,
+    _In_ ULONG Index,
+    _Out_ PSVM_GUEST_PAGE_TABLE* Child
+    )
+{
+    if (Index >= SVM_GUEST_PAGE_ENTRIES || Child == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    ULONG64 entry = Parent->Entry[Index];
+    if ((entry & SVM_GUEST_PTE_PRESENT) != 0)
+    {
+        if ((entry & (1ULL << 7)) != 0)
+            return STATUS_NOT_SUPPORTED; // Do not reinterpret a large-page entry.
+        *Child = SvmGuestFindTableByGpa(Context, entry & SVM_GUEST_ADDRESS_MASK);
+        return (*Child != nullptr) ? STATUS_SUCCESS : STATUS_NOT_FOUND;
+    }
+
+    ULONG64 childGpa = 0;
+    NTSTATUS status = SvmGuestAllocateDynamicTable(
+        Context, Npt, Child, &childGpa);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    Parent->Entry[Index] = childGpa |
+        SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_USER;
+    KeMemoryBarrier();
+    return STATUS_SUCCESS;
+}
+
 static BOOLEAN
 SvmGuestResolveGva(
     _In_ const SVM_GUEST_MEMORY_CONTEXT* Context,
@@ -76,26 +203,99 @@ SvmGuestResolveGva(
     _Out_ PULONG64 LeafEntry
     )
 {
-    const ULONG pml4Index = (ULONG)((Gva >> 39) & 0x1FF);
-    const ULONG pdptIndex = (ULONG)((Gva >> 30) & 0x1FF);
-    const ULONG pdIndex = (ULONG)((Gva >> 21) & 0x1FF);
-    const ULONG ptIndex = (ULONG)((Gva >> 12) & 0x1FF);
-    const ULONG64 offset = Gva & 0xFFFULL;
-
-    const ULONG64 pml4e = Context->Pml4->Entry[pml4Index];
-    const ULONG64 pdpte = Context->Pdpt->Entry[pdptIndex];
-    const ULONG64 pde = Context->Pd->Entry[pdIndex];
-    const ULONG64 pte = Context->Pt->Entry[ptIndex];
-
-    if ((pml4e & SVM_GUEST_PTE_PRESENT) == 0 ||
-        (pdpte & SVM_GUEST_PTE_PRESENT) == 0 ||
-        (pde & SVM_GUEST_PTE_PRESENT) == 0 ||
-        (pte & SVM_GUEST_PTE_PRESENT) == 0)
+    if (Context == nullptr || Context->Pml4 == nullptr ||
+        Gpa == nullptr || LeafEntry == nullptr ||
+        Gva > 0x00007FFFFFFFFFFFULL)
         return FALSE;
 
-    *Gpa = (pte & SVM_GUEST_ADDRESS_MASK) | offset;
+    const ULONG i4 = (ULONG)((Gva >> 39) & 0x1FF);
+    const ULONG i3 = (ULONG)((Gva >> 30) & 0x1FF);
+    const ULONG i2 = (ULONG)((Gva >> 21) & 0x1FF);
+    const ULONG i1 = (ULONG)((Gva >> 12) & 0x1FF);
+    PSVM_GUEST_PAGE_TABLE pdpt = SvmGuestFindTableByGpa(
+        Context, Context->Pml4->Entry[i4] & SVM_GUEST_ADDRESS_MASK);
+    if ((Context->Pml4->Entry[i4] & SVM_GUEST_PTE_PRESENT) == 0 || pdpt == nullptr)
+        return FALSE;
+
+    PSVM_GUEST_PAGE_TABLE pd = SvmGuestFindTableByGpa(
+        Context, pdpt->Entry[i3] & SVM_GUEST_ADDRESS_MASK);
+    if ((pdpt->Entry[i3] & SVM_GUEST_PTE_PRESENT) == 0 || pd == nullptr)
+        return FALSE;
+
+    PSVM_GUEST_PAGE_TABLE pt = SvmGuestFindTableByGpa(
+        Context, pd->Entry[i2] & SVM_GUEST_ADDRESS_MASK);
+    if ((pd->Entry[i2] & SVM_GUEST_PTE_PRESENT) == 0 || pt == nullptr)
+        return FALSE;
+
+    const ULONG64 pte = pt->Entry[i1];
+    if ((pte & SVM_GUEST_PTE_PRESENT) == 0)
+        return FALSE;
+
+    *Gpa = (pte & SVM_GUEST_ADDRESS_MASK) | (Gva & 0xFFFULL);
     *LeafEntry = pte;
     return TRUE;
+}
+
+NTSTATUS
+SvmGuestMemoryMapPage(
+    _Inout_ PSVM_GUEST_MEMORY_CONTEXT Context,
+    _Inout_ PSVM_NPT_CONTEXT Npt,
+    _In_ ULONG64 GuestVirtualAddress,
+    _In_ ULONG64 GuestPhysicalAddress,
+    _In_ PHYSICAL_ADDRESS HostPhysicalAddress,
+    _In_ ULONG64 EntryFlags
+    )
+{
+    if (Context == nullptr || Npt == nullptr || !Context->Verified ||
+        Context->IdentityMap || !Npt->Verified ||
+        (GuestVirtualAddress & (SVM_GUEST_PAGE_SIZE - 1)) != 0 ||
+        GuestVirtualAddress > 0x00007FFFFFFFFFFFULL ||
+        (GuestPhysicalAddress & (SVM_GUEST_PAGE_SIZE - 1)) != 0 ||
+        (HostPhysicalAddress.QuadPart & (SVM_GUEST_PAGE_SIZE - 1)) != 0 ||
+        (EntryFlags & ~(SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE |
+            SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX)) != 0 ||
+        (EntryFlags & SVM_GUEST_PTE_PRESENT) == 0)
+        return STATUS_INVALID_PARAMETER;
+
+    PSVM_GUEST_PAGE_TABLE pdpt = nullptr, pd = nullptr, pt = nullptr;
+    NTSTATUS status = SvmGuestGetOrCreateChildTable(
+        Context, Npt, Context->Pml4,
+        (ULONG)((GuestVirtualAddress >> 39) & 0x1FF), &pdpt);
+    if (!NT_SUCCESS(status)) return status;
+
+    status = SvmGuestGetOrCreateChildTable(
+        Context, Npt, pdpt,
+        (ULONG)((GuestVirtualAddress >> 30) & 0x1FF), &pd);
+    if (!NT_SUCCESS(status)) return status;
+
+    status = SvmGuestGetOrCreateChildTable(
+        Context, Npt, pd,
+        (ULONG)((GuestVirtualAddress >> 21) & 0x1FF), &pt);
+    if (!NT_SUCCESS(status)) return status;
+
+    const ULONG pteIndex = (ULONG)((GuestVirtualAddress >> 12) & 0x1FF);
+    status = SvmNptMapPage(Npt, GuestPhysicalAddress, HostPhysicalAddress,
+        SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER);
+    if (!NT_SUCCESS(status)) return status;
+
+    pt->Entry[pteIndex] =
+        (GuestPhysicalAddress & SVM_GUEST_ADDRESS_MASK) | EntryFlags;
+    KeMemoryBarrier();
+
+    ULONG64 resolvedGpa = 0, resolvedLeaf = 0, resolvedHpa = 0;
+    if (!SvmGuestResolveGva(Context, GuestVirtualAddress,
+            &resolvedGpa, &resolvedLeaf) ||
+        (resolvedGpa & SVM_GUEST_ADDRESS_MASK) !=
+            (GuestPhysicalAddress & SVM_GUEST_ADDRESS_MASK))
+        return STATUS_DATA_ERROR;
+
+    status = SvmNptResolveGpa(Npt, GuestPhysicalAddress, &resolvedHpa, nullptr);
+    if (!NT_SUCCESS(status) ||
+        (resolvedHpa & SVM_GUEST_ADDRESS_MASK) !=
+            ((ULONG64)HostPhysicalAddress.QuadPart & SVM_GUEST_ADDRESS_MASK))
+        return NT_SUCCESS(status) ? STATUS_DATA_ERROR : status;
+
+    return STATUS_SUCCESS;
 }
 
 NTSTATUS
@@ -112,6 +312,10 @@ SvmGuestMemoryBuildAndVerify(
 
     PAGED_CODE();
     RtlZeroMemory(Context, sizeof(*Context));
+    InitializeListHead(&Context->AdditionalTablePages);
+    Context->GuestGpaBase = GuestGpaBase;
+    Context->NextDynamicGpa = GuestGpaBase + 0x00080000ULL;
+    Context->IdentityMap = IdentityMap;
 
     if (GuestGpaBase > (SVM_GUEST_ADDRESS_MASK - (7 * SVM_GUEST_PAGE_SIZE)))
         return STATUS_INTEGER_OVERFLOW;
@@ -248,6 +452,10 @@ SvmGuestMemoryBuildAndVerify(
     RtlCopyMemory(Context->TestShadowPage, Context->TestOriginalPage, SVM_GUEST_PAGE_SIZE);
     RtlCopyMemory(Context->TestShadowPage, &shadowValue, sizeof(shadowValue));
 
+    Context->Pml4Gpa = pml4Gpa;
+    Context->PdptGpa = pdptGpa;
+    Context->PdGpa = pdGpa;
+    Context->PtGpa = ptGpa;
     Context->GuestCr3 = pml4Gpa;
     Context->GuestCodeGva = SVM_GUEST_CODE_GVA;
     Context->GuestStackGva = SVM_GUEST_STACK_GVA + SVM_GUEST_PAGE_SIZE - sizeof(ULONG64);
