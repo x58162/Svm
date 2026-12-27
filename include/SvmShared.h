@@ -31,6 +31,20 @@
 #define IOCTL_SVM_RUN_PROCESS_VALUE \
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x804, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 
+#define IOCTL_SVM_MAP_PROCESS_RANGE \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x805, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+
+// Snapshot and map a bounded user-process range into the isolated Guest.
+// This IOCTL prepares mappings only; it does not execute VMRUN.
+#define SVM_PROCESS_RANGE_MAX_PAGES 16
+
+typedef struct _SVM_PROCESS_RANGE_REQUEST
+{
+    ULONG ProcessId;
+    ULONG Length;
+    ULONG64 Address;
+} SVM_PROCESS_RANGE_REQUEST, *PSVM_PROCESS_RANGE_REQUEST;
+
 // Test one aligned 32-bit value from a caller-selected process address.
 // The driver snapshots it into a private original/shadow page pair; Guest
 // accesses only the shadow mapping, and the NPT test can deny its write.
