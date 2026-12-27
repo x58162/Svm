@@ -80,6 +80,7 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     PVOID TargetRangeSystemVa;
     ULONG64 TargetRangeBaseVa;
     ULONG TargetRangePageCount;
+    ULONG TargetRangeMappedPageCount;
     SVM_PROCESS_RANGE_PAGE TargetRangePages[SVM_PROCESS_RANGE_MAX_PAGES];
     BOOLEAN NptWriteFaultExpected;
     BOOLEAN NptFaultObserved;
@@ -140,6 +141,29 @@ static VOID ReleaseTargetProcessPage(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
     Context->TargetProcessAddress = 0;
 }
 
+static VOID ReleaseTargetProcessRange(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
+{
+    if (Context == nullptr)
+        return;
+    if (Context->TargetRangeMdl != nullptr)
+    {
+        MmUnlockPages(Context->TargetRangeMdl);
+        IoFreeMdl(Context->TargetRangeMdl);
+        Context->TargetRangeMdl = nullptr;
+    }
+    for (ULONG page = 0; page < SVM_PROCESS_RANGE_MAX_PAGES; ++page)
+    {
+        if (Context->TargetRangePages[page].ShadowPage != nullptr)
+            MmFreeContiguousMemory(Context->TargetRangePages[page].ShadowPage);
+        RtlZeroMemory(&Context->TargetRangePages[page],
+            sizeof(Context->TargetRangePages[page]));
+    }
+    Context->TargetRangeSystemVa = nullptr;
+    Context->TargetRangeBaseVa = 0;
+    Context->TargetRangePageCount = 0;
+    Context->TargetRangeMappedPageCount = 0;
+}
+
 static VOID FreeProcessorContexts()
 {
     for (ULONG i = 0; i < SVM_MAX_PROCESSORS; ++i)
@@ -148,6 +172,7 @@ static VOID FreeProcessorContexts()
         ReleaseTargetProcessPage(context);
         SvmGuestMemoryFree(&context->GuestMemory);
         SvmNptFree(&context->Npt);
+        ReleaseTargetProcessRange(context);
         if (context->HostStateVmcb != nullptr)
         {
             SvmVmcbFree(context->HostStateVmcb);
@@ -1559,10 +1584,12 @@ static NTSTATUS PrepareProcessRangeSnapshot(
 
     for (ULONG i = 0; i < pageCount; ++i)
     {
+        PHYSICAL_ADDRESS lowest = {};
+        PHYSICAL_ADDRESS highest = {};
+        PHYSICAL_ADDRESS boundary = {};
+        highest.QuadPart = MAXLONGLONG;
         PVOID shadow = MmAllocateContiguousMemorySpecifyCache(
-            SVM_GUEST_PAGE_SIZE, (PHYSICAL_ADDRESS){{0}},
-            (PHYSICAL_ADDRESS){{MAXLONGLONG}},
-            (PHYSICAL_ADDRESS){{0}}, MmCached);
+            SVM_GUEST_PAGE_SIZE, lowest, highest, boundary, MmCached);
         if (shadow == nullptr)
         {
             status = STATUS_INSUFFICIENT_RESOURCES;
@@ -1605,6 +1632,7 @@ static NTSTATUS PrepareProcessRangeSnapshot(
         Context->TargetRangePages[i].ShadowPage = shadow;
         Context->TargetRangePages[i].ShadowHostPa = shadowPa;
         Context->TargetRangePages[i].GuestPhysicalAddress = guestPa;
+        ++Context->TargetRangeMappedPageCount;
         DbgPrint("[SVM][NPT][PROCESS] MAP page=%lu/%lu GVA=0x%llX GPA=0x%llX ShadowHPA=0x%llX\n",
             i + 1, pageCount, (unsigned long long)guestVa,
             (unsigned long long)guestPa,
@@ -1616,7 +1644,7 @@ static NTSTATUS PrepareProcessRangeSnapshot(
         // Keep any already-published shadow pages alive until NPT teardown.
         // The range is marked incomplete and cannot be re-used in this context.
         DbgPrint("[SVM][NPT][PROCESS] Range mapping failed after %lu/%lu pages: 0x%08X; resources retained until FREE VMCB\n",
-            (ULONG)__popcnt(Context->TargetRangePageCount), pageCount, status);
+            Context->TargetRangeMappedPageCount, pageCount, status);
         return status;
     }
 
