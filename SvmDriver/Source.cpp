@@ -1986,11 +1986,6 @@ NTSTATUS RunGuestReentryOnce(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
         entryException = GetExceptionCode();
         // Only undo CLGI when control actually entered the assembly wrapper.
         // A pre-entry exception must not change the caller's Global Interrupt Flag.
-        if (vmrunWrapperEntered)
-        {
-            __try { SvmStgiRaw(); }
-            __except (EXCEPTION_EXECUTE_HANDLER) { entryException = GetExceptionCode(); }
-        }
     }
 
     SvmWriteCr2Raw(hostCr2);
@@ -1998,6 +1993,17 @@ NTSTATUS RunGuestReentryOnce(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
     {
         __try { __writemsr(0xC0010117, originalHsavePa); }
         __except (EXCEPTION_EXECUTE_HANDLER) { restoreException = GetExceptionCode(); }
+    }
+    // STGI is deliberately deferred until the original VM_HSAVE_PA is back.
+    // It must run while EFER.SVME is still set, before restoring original EFER.
+    if (vmrunWrapperEntered)
+    {
+        __try { SvmStgiRaw(); }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            if (NT_SUCCESS(restoreException))
+                restoreException = GetExceptionCode();
+        }
     }
     if (eferWritten)
     {
@@ -2214,29 +2220,13 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     {
         entryException = GetExceptionCode();
 
-        // If VMRUN faulted after CLGI, undo it while EFER.SVME is still enabled.
-        // Do not issue STGI for exceptions that occurred before entering the wrapper.
-        if (vmrunWrapperEntered)
-        {
-            __try
-            {
-                SvmStgiRaw();
-            }
-            __except (EXCEPTION_EXECUTE_HANDLER)
-            {
-                entryException = GetExceptionCode();
-            }
-        }
     }
 
     // VMRUN does not save/restore host CR2. Restore it immediately after the
     // instruction returns, before any pageable or general kernel code runs.
     SvmWriteCr2Raw(hostCr2);
 
-    // Restore VM_HSAVE_PA while EFER.SVME is still enabled. Only after
-    // the per-CPU host-save pointer has been put back do we clear SVME by
-    // restoring the original EFER value. Reversing this order can fault on
-    // the VM_HSAVE_PA WRMSR after SVM has been disabled.
+    // Restore VM_HSAVE_PA while EFER.SVME is still enabled.
     NTSTATUS restoreException = STATUS_SUCCESS;
     if (hsaveWritten)
     {
@@ -2249,6 +2239,24 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
             restoreException = GetExceptionCode();
         }
     }
+
+    // The assembly wrapper returns with GIF still clear. Re-enable interrupt
+    // delivery only after the original host-save pointer is restored, and
+    // before clearing EFER.SVME (STGI itself requires SVM to remain enabled).
+    if (vmrunWrapperEntered)
+    {
+        __try
+        {
+            SvmStgiRaw();
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            if (NT_SUCCESS(restoreException))
+                restoreException = GetExceptionCode();
+        }
+    }
+
+    // Only now restore the original EFER value and disable SVME if it was off.
     if (eferWritten)
     {
         __try
