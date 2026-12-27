@@ -126,6 +126,58 @@ SvmNptMapPage(
 
 
 NTSTATUS
+SvmNptSetPageWrite(
+    _Inout_ PSVM_NPT_CONTEXT Context,
+    _In_ ULONG64 GuestPhysicalAddress,
+    _In_ BOOLEAN EnableWrite
+    )
+{
+    if (Context == nullptr || !Context->Verified ||
+        Context->Pt == nullptr ||
+        (GuestPhysicalAddress & (SVM_NPT_PAGE_SIZE - 1)) != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    const ULONG rootPml4 = (ULONG)((Context->TestGpa >> 39) & 0x1FF);
+    const ULONG rootPdpt = (ULONG)((Context->TestGpa >> 30) & 0x1FF);
+    const ULONG rootPd = (ULONG)((Context->TestGpa >> 21) & 0x1FF);
+    const ULONG pml4 = (ULONG)((GuestPhysicalAddress >> 39) & 0x1FF);
+    const ULONG pdpt = (ULONG)((GuestPhysicalAddress >> 30) & 0x1FF);
+    const ULONG pd = (ULONG)((GuestPhysicalAddress >> 21) & 0x1FF);
+    const ULONG pt = (ULONG)((GuestPhysicalAddress >> 12) & 0x1FF);
+
+    if (pml4 != rootPml4 || pdpt != rootPdpt || pd != rootPd)
+        return STATUS_NOT_SUPPORTED;
+
+    ULONG64* leaf = &Context->Pt->Entry[pt];
+    if ((*leaf & SVM_NPT_PRESENT) == 0)
+        return STATUS_NOT_FOUND;
+
+    if (EnableWrite)
+        *leaf |= SVM_NPT_WRITE;
+    else
+        *leaf &= ~SVM_NPT_WRITE;
+    KeMemoryBarrier();
+
+    ULONG64 resolvedHpa = 0;
+    ULONG64 effectiveFlags = 0;
+    NTSTATUS status = SvmNptResolveGpa(
+        Context, GuestPhysicalAddress, &resolvedHpa, &effectiveFlags);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    const BOOLEAN writeEnabled = (effectiveFlags & SVM_NPT_WRITE) != 0;
+    if (writeEnabled != (EnableWrite != FALSE))
+        return STATUS_DATA_ERROR;
+
+    SVM_DETAIL("[SVM][NPT] GPA=0x%llX write=%s effective=0x%llX HPA=0x%llX PASS\\n",
+        (unsigned long long)GuestPhysicalAddress,
+        EnableWrite ? "ON" : "OFF",
+        (unsigned long long)effectiveFlags,
+        (unsigned long long)resolvedHpa);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
 SvmNptResolveGpa(
     _In_ const SVM_NPT_CONTEXT* Context,
     _In_ ULONG64 GuestPhysicalAddress,
