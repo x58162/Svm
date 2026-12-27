@@ -1608,7 +1608,7 @@ static VOID DiagnoseAllProcessors()
     RtlZeroMemory(g_DiagnosticProcessorNumbers, sizeof(g_DiagnosticProcessorNumbers));
     RtlZeroMemory(g_DiagnosticProcessorSeen, sizeof(g_DiagnosticProcessorSeen));
 
-    g_SvmStatus.Version = 1;
+    g_SvmStatus.Version = 2; // SVM_STATUS now includes NPT test result fields.
     g_SvmStatus.VmcbSize = SVM_VMCB_SIZE;
     g_SvmStatus.VmcbAlignment = SVM_VMCB_ALIGNMENT;
 
