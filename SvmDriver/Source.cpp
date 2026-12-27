@@ -704,8 +704,9 @@ SvmVmrunPreflight(
         return STATUS_DATA_ERROR;
 #endif
 
-    // Revalidate the exact staged instruction stream before entry. In NPT
-    // mode the embedded absolute address must be the dedicated test GVA.
+    // Revalidate the exact staged instruction stream before entry. The
+    // range-test path has its own payload and mapping checks; the legacy
+    // process-value path retains its original fixed-GVA validation.
 #if SVM_SVM_ONLY_MODE
     static const UCHAR expectedPayload[] = {
         0xB8, 0x53, 0x56, 0x4D, 0x31, 0x0F, 0x01, 0xD9
@@ -714,28 +715,100 @@ SvmVmrunPreflight(
             expectedPayload, sizeof(expectedPayload)) != sizeof(expectedPayload))
         return STATUS_DATA_ERROR;
 #else
-    UCHAR expectedNptTail[] = {
-        0x8B, 0x08, 0x81, 0xF9, 0xE7, 0x03, 0, 0, 0x75, 0x0F,
-        0xC7, 0x00, 0x09, 0x03, 0, 0, 0xB8, 0x53, 0x56, 0x4D, 0x31,
-        0x0F, 0x01, 0xD9, 0xF4, 0xB8, 0, 0, 0, 0, 0x0F, 0x01, 0xD9, 0xF4
-    };
-    // The process-value IOCTL patches CMP [tail+4] and MOV [tail+12].
-    // Validate against the active request values, not the default 999/777.
-    RtlCopyMemory(expectedNptTail + 4,
-        &Context->GuestMemory.TestExpectedValue, sizeof(ULONG));
-    RtlCopyMemory(expectedNptTail + 12,
-        &Context->GuestMemory.TestReplacementValue, sizeof(ULONG));
-    ULONG64 payloadTargetGva = 0;
-    RtlCopyMemory(&payloadTargetGva,
-        static_cast<const UCHAR*>(Context->GuestMemory.CodePage) + 2,
-        sizeof(payloadTargetGva));
-    if (static_cast<const UCHAR*>(Context->GuestMemory.CodePage)[0] != 0x48 ||
-        static_cast<const UCHAR*>(Context->GuestMemory.CodePage)[1] != 0xB8 ||
-        payloadTargetGva != Context->GuestMemory.TestDataGva ||
-        RtlCompareMemory(
-            static_cast<const UCHAR*>(Context->GuestMemory.CodePage) + 10,
-            expectedNptTail, sizeof(expectedNptTail)) != sizeof(expectedNptTail))
-        return STATUS_DATA_ERROR;
+    if (Context->RangeTestEnabled)
+    {
+        if (Context->TargetRangeMdl == nullptr ||
+            Context->TargetRangeSystemVa == nullptr ||
+            Context->RangeTestAddress !=
+                (Context->TargetRangeBaseVa + Context->RangeTestOffset))
+            return STATUS_INVALID_DEVICE_STATE;
+
+        const ULONG rangePageIndex = Context->RangeTestOffset /
+            (ULONG)SVM_GUEST_PAGE_SIZE;
+        if (rangePageIndex >= Context->TargetRangeMappedPageCount ||
+            rangePageIndex >= Context->TargetRangePageCount ||
+            Context->TargetRangePages[rangePageIndex].ShadowPage == nullptr)
+            return STATUS_INVALID_DEVICE_STATE;
+
+        const ULONG64 rangeGuestPage =
+            Context->RangeTestAddress & ~(SVM_GUEST_PAGE_SIZE - 1);
+        ULONG64 resolvedRangeGpa = 0;
+        ULONG64 resolvedRangeHpa = 0;
+        status = SvmGuestMemoryVerifyPageMapping(
+            &Context->GuestMemory, &Context->Npt, rangeGuestPage,
+            Context->TargetRangePages[rangePageIndex].GuestPhysicalAddress,
+            Context->TargetRangePages[rangePageIndex].ShadowHostPa,
+            &resolvedRangeGpa, &resolvedRangeHpa);
+        if (!NT_SUCCESS(status))
+            return status;
+
+        // Every dynamically allocated Guest page-table page must also have
+        // a valid NPT translation to its pinned host backing page.
+        for (PLIST_ENTRY link = Context->GuestMemory.AdditionalTablePages.Flink;
+             link != &Context->GuestMemory.AdditionalTablePages;
+             link = link->Flink)
+        {
+            PSVM_GUEST_TABLE_ALLOCATION tableNode =
+                CONTAINING_RECORD(link, SVM_GUEST_TABLE_ALLOCATION, Link);
+            ULONG64 tableHpa = 0;
+            ULONG64 tableFlags = 0;
+            status = SvmNptResolveGpa(&Context->Npt,
+                tableNode->GuestPhysicalAddress, &tableHpa, &tableFlags);
+            if (!NT_SUCCESS(status) ||
+                (tableHpa & SVM_NPT_ADDRESS_MASK) !=
+                    ((ULONG64)tableNode->HostPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) ||
+                (tableFlags & (SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER)) !=
+                    (SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER))
+                return NT_SUCCESS(status) ? STATUS_DATA_ERROR : status;
+        }
+
+        UCHAR expectedRangePayload[SVM_GUEST_TEST_PAYLOAD_SIZE] = {
+            0x48, 0xB8, 0,0,0,0,0,0,0,0,
+            0x8B, 0x08,
+            0x81, 0xF9, 0,0,0,0,
+            0x75, 0x0F,
+            0xC7, 0x00, 0,0,0,0,
+            0xB8, 0x53, 0x56, 0x4D, 0x31,
+            0x0F, 0x01, 0xD9,
+            0xF4,
+            0xB8, 0,0,0,0,
+            0x0F, 0x01, 0xD9,
+            0xF4
+        };
+        RtlCopyMemory(expectedRangePayload + 2,
+            &Context->RangeTestAddress, sizeof(Context->RangeTestAddress));
+        RtlCopyMemory(expectedRangePayload + 14,
+            &Context->RangeTestExpectedValue, sizeof(ULONG));
+        RtlCopyMemory(expectedRangePayload + 22,
+            &Context->RangeTestReplacementValue, sizeof(ULONG));
+        if (RtlCompareMemory(Context->GuestMemory.CodePage,
+                expectedRangePayload, sizeof(expectedRangePayload)) !=
+            sizeof(expectedRangePayload))
+            return STATUS_DATA_ERROR;
+    }
+    else
+    {
+        UCHAR expectedNptTail[] = {
+            0x8B, 0x08, 0x81, 0xF9, 0xE7, 0x03, 0, 0, 0x75, 0x0F,
+            0xC7, 0x00, 0x09, 0x03, 0, 0, 0xB8, 0x53, 0x56, 0x4D, 0x31,
+            0x0F, 0x01, 0xD9, 0xF4, 0xB8, 0, 0, 0, 0, 0x0F, 0x01, 0xD9, 0xF4
+        };
+        RtlCopyMemory(expectedNptTail + 4,
+            &Context->GuestMemory.TestExpectedValue, sizeof(ULONG));
+        RtlCopyMemory(expectedNptTail + 12,
+            &Context->GuestMemory.TestReplacementValue, sizeof(ULONG));
+        ULONG64 payloadTargetGva = 0;
+        RtlCopyMemory(&payloadTargetGva,
+            static_cast<const UCHAR*>(Context->GuestMemory.CodePage) + 2,
+            sizeof(payloadTargetGva));
+        if (static_cast<const UCHAR*>(Context->GuestMemory.CodePage)[0] != 0x48 ||
+            static_cast<const UCHAR*>(Context->GuestMemory.CodePage)[1] != 0xB8 ||
+            payloadTargetGva != Context->GuestMemory.TestDataGva ||
+            RtlCompareMemory(
+                static_cast<const UCHAR*>(Context->GuestMemory.CodePage) + 10,
+                expectedNptTail, sizeof(expectedNptTail)) != sizeof(expectedNptTail))
+            return STATUS_DATA_ERROR;
+    }
 #endif
 
 #if SVM_SVM_ONLY_MODE
@@ -2668,7 +2741,8 @@ static NTSTATUS DispatchDeviceControl(
         controlCode != IOCTL_SVM_FREE_VMCB &&
         controlCode != IOCTL_SVM_RUN_VMRUN &&
         controlCode != IOCTL_SVM_RUN_PROCESS_VALUE &&
-        controlCode != IOCTL_SVM_MAP_PROCESS_RANGE)
+        controlCode != IOCTL_SVM_MAP_PROCESS_RANGE &&
+        controlCode != IOCTL_SVM_RUN_PROCESS_RANGE_TEST)
     {
         status = STATUS_INVALID_DEVICE_REQUEST;
         goto Complete;
@@ -2768,6 +2842,24 @@ static NTSTATUS DispatchDeviceControl(
                 processRangeRequest.Length);
         }
     }
+    else if (controlCode == IOCTL_SVM_RUN_PROCESS_RANGE_TEST)
+    {
+        PSVM_PROCESSOR_CONTEXT rangeContext =
+            (g_ProcessorContextCount != 0) ? &g_ProcessorContexts[0] : nullptr;
+        if (rangeContext == nullptr || SVM_SVM_ONLY_MODE ||
+            !rangeContext->RangeTestEnabled ||
+            rangeContext->TargetRangeMdl == nullptr ||
+            rangeContext->TargetRangeSystemVa == nullptr)
+        {
+            status = STATUS_INVALID_DEVICE_STATE;
+        }
+        else
+        {
+            SVM_EVENT("[SVM][NPT][PROCESS] Range Guest execution requested; staged mappings retained until VMEXIT verification and FREE VMCB\\n");
+            status = RunSingleCpuVmrunSmokeTest();
+            SVM_EVENT("[SVM][NPT][PROCESS] Range Guest execution status=0x%08X\\n", status);
+        }
+    }
     else if (controlCode == IOCTL_SVM_RUN_VMRUN)
     {
         // The worker has a compile-time fail-closed branch before any SVM MSR access.
@@ -2802,7 +2894,30 @@ static NTSTATUS DispatchDeviceControl(
             const SVM_PROCESSOR_CONTEXT* nptContext = &g_ProcessorContexts[0];
             if (nptContext->VmrunExecuted)
                 result->NptTestExecuted = 1;
-            if (nptContext->VmrunPassed &&
+            if (nptContext->RangeTestEnabled &&
+                nptContext->VmrunPassed &&
+                nptContext->TargetRangeSystemVa != nullptr)
+            {
+                const ULONG pageIndex = nptContext->RangeTestOffset /
+                    (ULONG)SVM_GUEST_PAGE_SIZE;
+                const ULONG pageOffset = nptContext->RangeTestOffset &
+                    (ULONG)(SVM_GUEST_PAGE_SIZE - 1);
+                if (pageIndex < nptContext->TargetRangeMappedPageCount &&
+                    nptContext->TargetRangePages[pageIndex].ShadowPage != nullptr)
+                {
+                    const ULONG shadowValue = *(volatile ULONG*)(
+                        (PUCHAR)nptContext->TargetRangePages[pageIndex].ShadowPage + pageOffset);
+                    const ULONG originalValue = *(volatile ULONG*)(
+                        (PUCHAR)nptContext->TargetRangeSystemVa + nptContext->RangeTestOffset);
+                    result->NptTestPassed =
+                        (shadowValue == nptContext->RangeTestReplacementValue &&
+                         originalValue == nptContext->RangeTestExpectedValue) ? 1 : 0;
+                    result->GuestReadValue = nptContext->RangeTestExpectedValue;
+                    result->ShadowWriteValue = shadowValue;
+                    result->OriginalValue = originalValue;
+                }
+            }
+            else if (nptContext->VmrunPassed &&
                 nptContext->GuestMemory.TestShadowPage != nullptr &&
                 nptContext->GuestMemory.TestOriginalPage != nullptr)
             {
