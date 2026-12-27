@@ -1712,11 +1712,18 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         SVM_GUEST_VMMCALL_SIGNATURE,
         (unsigned long long)guestNextRip);
 #else
-    SVM_EVENT("[SVM][NPT] PASS CPU G%u:N%u NestedPaging=ON GuestRead=%lu ShadowWrite=%lu OriginalSnapshot=%lu; VMMCALL exit and Host MSR restore PASS\\n",
-        context->ProcessorNumber.Group, context->ProcessorNumber.Number,
-        context->GuestMemory.TestExpectedValue,
-        context->GuestMemory.TestReplacementValue,
-        *(volatile ULONG*)context->GuestMemory.TestOriginalPage);
+    {
+        const ULONG64 valueOffset =
+            context->TargetProcessAddress & (SVM_GUEST_PAGE_SIZE - 1);
+        const ULONG originalAtTarget = *(volatile ULONG*)(
+            (PUCHAR)context->GuestMemory.TestOriginalPage + valueOffset);
+        SVM_EVENT("[SVM][NPT] PASS CPU G%u:N%u NestedPaging=ON GuestVA=0x%llX GuestRead=%lu ShadowWrite=%lu OriginalAtVA=%lu; VMMCALL exit and Host MSR restore PASS\n",
+            context->ProcessorNumber.Group, context->ProcessorNumber.Number,
+            (unsigned long long)context->TargetProcessAddress,
+            context->GuestMemory.TestExpectedValue,
+            context->GuestMemory.TestReplacementValue,
+            originalAtTarget);
+    }
 #endif
     return STATUS_SUCCESS;
 #endif // SVM_ENABLE_EXPERIMENTAL_VMRUN
