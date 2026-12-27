@@ -257,7 +257,7 @@ SvmNptMapPage(
             (EntryFlags & (SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER | SVM_NPT_NO_EXECUTE)))
         return STATUS_DATA_ERROR;
 
-    SVM_DETAIL("[SVM][NPT] GPA page 0x%llX -> HPA page 0x%llX flags=0x%llX PASS\\n",
+    SVM_DETAIL("[SVM][NPT] GPA page 0x%llX -> HPA page 0x%llX flags=0x%llX PASS\n",
         (unsigned long long)GuestPhysicalAddress,
         (unsigned long long)HostPhysicalAddress.QuadPart,
         (unsigned long long)EntryFlags);
@@ -299,7 +299,7 @@ SvmNptSetPageWrite(
     if (writeEnabled != (EnableWrite != FALSE))
         return STATUS_DATA_ERROR;
 
-    SVM_DETAIL("[SVM][NPT] GPA=0x%llX write=%s effective=0x%llX HPA=0x%llX PASS\\n",
+    SVM_DETAIL("[SVM][NPT] GPA=0x%llX write=%s effective=0x%llX HPA=0x%llX PASS\n",
         (unsigned long long)GuestPhysicalAddress,
         EnableWrite ? "ON" : "OFF",
         (unsigned long long)effectiveFlags,
@@ -529,7 +529,7 @@ SvmNptBuildAndVerify(
                 goto Failure;
             probeLeaf->Entry[probeIndex] = 0;
         }
-        SVM_DETAIL("[SVM][NPT] Dynamic map self-test across PD/PDPT/PML4 regions PASS\\n");
+        SVM_DETAIL("[SVM][NPT] Dynamic map self-test across PD/PDPT/PML4 regions PASS\n");
     }
     SVM_DETAIL("[SVM][NPT] Four-level 4-KiB table build PASS\n");
     SVM_DETAIL("[SVM][NPT] GPA=0x%llX indexes PML4=%lu PDPT=%lu PD=%lu PT=%lu\n",
