@@ -1,0 +1,155 @@
+#define UNICODE
+#define _UNICODE
+#define WIN32_LEAN_AND_MEAN
+#include <Windows.h>
+#include <TlHelp32.h>
+#include <CommCtrl.h>
+#include <cstdint>
+#include <cwchar>
+#include <climits>
+#include <utility>
+#include <cstring>
+#include <string>
+#include <vector>
+#include <algorithm>
+#include <sstream>
+#include <iomanip>
+#pragma comment(lib, "Comctl32.lib")
+
+enum { C_PROCESS=1001,C_REFRESH,C_ATTACH,C_TYPE,C_VALUE,C_FIRST,C_FILTER,C_NEXT,C_WRITEVAL,C_WRITE,C_LIST,C_STATUS };
+enum class Kind { U8,I32,I64,F32,F64 };
+enum class Mode { Exact,Changed,Same,Increased,Decreased };
+struct Hit { uintptr_t address; std::vector<unsigned char> old; };
+HWND hProc,hType,hValue,hFilter,hWrite,hList,hStatus;
+HANDLE hTarget=nullptr; DWORD targetPid=0; Kind kind=Kind::I32;
+std::vector<Hit> hits; bool baseline=false;
+constexpr size_t MAX_HITS=100000, CHUNK=1<<20;
+
+void Status(const std::wstring&s){SetWindowTextW(hStatus,s.c_str());}
+size_t ValueSize(){switch(kind){case Kind::U8:return 1;case Kind::I32:return 4;case Kind::I64:return 8;case Kind::F32:return 4;case Kind::F64:return 8;}return 4;}
+bool Parse(const wchar_t*s,std::vector<unsigned char>&b){
+ b.assign(ValueSize(),0);wchar_t*e=nullptr;
+ switch(kind){
+ case Kind::U8:{auto v=wcstoul(s,&e,0);if(e==s||*e||v>255)return false;uint8_t x=(uint8_t)v;memcpy(b.data(),&x,1);return true;}
+ case Kind::I32:{auto v=wcstoll(s,&e,0);if(e==s||*e||v<INT32_MIN||v>INT32_MAX)return false;int32_t x=(int32_t)v;memcpy(b.data(),&x,4);return true;}
+ case Kind::I64:{int64_t x=wcstoll(s,&e,0);if(e==s||*e)return false;memcpy(b.data(),&x,8);return true;}
+ case Kind::F32:{float x=wcstof(s,&e);if(e==s||*e)return false;memcpy(b.data(),&x,4);return true;}
+ case Kind::F64:{double x=wcstod(s,&e);if(e==s||*e)return false;memcpy(b.data(),&x,8);return true;}
+ }return false;
+}
+std::wstring Display(const unsigned char*p){
+ std::wostringstream o;
+ switch(kind){
+ case Kind::U8:{uint8_t x;memcpy(&x,p,1);o<<(unsigned)x;break;}
+ case Kind::I32:{int32_t x;memcpy(&x,p,4);o<<x;break;}
+ case Kind::I64:{int64_t x;memcpy(&x,p,8);o<<x;break;}
+ case Kind::F32:{float x;memcpy(&x,p,4);o<<std::setprecision(7)<<x;break;}
+ case Kind::F64:{double x;memcpy(&x,p,8);o<<std::setprecision(15)<<x;break;}
+ }return o.str();
+}
+long double Number(const unsigned char*p){
+ switch(kind){
+ case Kind::U8:{uint8_t x;memcpy(&x,p,1);return x;}
+ case Kind::I32:{int32_t x;memcpy(&x,p,4);return x;}
+ case Kind::I64:{int64_t x;memcpy(&x,p,8);return (long double)x;}
+ case Kind::F32:{float x;memcpy(&x,p,4);return x;}
+ case Kind::F64:{double x;memcpy(&x,p,8);return x;}
+ }return 0;
+}
+void ClearTarget(){if(hTarget)CloseHandle(hTarget);hTarget=nullptr;targetPid=0;hits.clear();baseline=false;ListView_DeleteAllItems(hList);}
+void Refresh(){
+ SendMessageW(hProc,CB_RESETCONTENT,0,0);HANDLE s=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
+ if(s==INVALID_HANDLE_VALUE){Status(L"無法列舉程序");return;}
+ PROCESSENTRY32W p{};p.dwSize=sizeof(p);
+ if(Process32FirstW(s,&p))do{
+  std::wstring t=p.szExeFile+std::wstring(L"  [PID ")+std::to_wstring(p.th32ProcessID)+L"]";
+  int i=(int)SendMessageW(hProc,CB_ADDSTRING,0,(LPARAM)t.c_str());SendMessageW(hProc,CB_SETITEMDATA,i,p.th32ProcessID);
+ }while(Process32NextW(s,&p));
+ CloseHandle(s);if(SendMessageW(hProc,CB_GETCOUNT,0,0)>0)SendMessageW(hProc,CB_SETCURSEL,0,0);
+ Status(L"選擇你自己的測試程序，再按「附加」");
+}
+void Attach(){
+ int i=(int)SendMessageW(hProc,CB_GETCURSEL,0,0);if(i<0){Status(L"先選程序");return;}
+ DWORD pid=(DWORD)SendMessageW(hProc,CB_GETITEMDATA,i,0);
+ HANDLE h=OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ|PROCESS_VM_WRITE|PROCESS_VM_OPERATION,FALSE,pid);
+ if(!h){Status(L"附加失敗，Win32="+std::to_wstring(GetLastError()));return;}
+ ClearTarget();hTarget=h;targetPid=pid;Status(L"已附加 PID "+std::to_wstring(pid));
+}
+bool Read(uintptr_t a,unsigned char*p,size_t n){SIZE_T z=0;return ReadProcessMemory(hTarget,(LPCVOID)a,p,n,&z)&&z==n;}
+void ShowHits(){
+ ListView_DeleteAllItems(hList);
+ for(size_t i=0;i<hits.size();++i){
+  wchar_t a[40];swprintf_s(a,L"0x%016llX",(unsigned long long)hits[i].address);
+  LVITEMW it{};it.mask=LVIF_TEXT;it.iItem=(int)i;it.pszText=a;int row=ListView_InsertItem(hList,&it);
+  auto v=Display(hits[i].old.data());ListView_SetItemText(hList,row,1,(LPWSTR)v.c_str());
+ }
+}
+void FirstScan(){
+ if(!hTarget){Status(L"請先附加程序");return;}
+ kind=(Kind)SendMessageW(hType,CB_GETCURSEL,0,0);
+ wchar_t t[128]{};GetWindowTextW(hValue,t,128);std::vector<unsigned char>want;if(!Parse(t,want)){Status(L"搜尋值格式錯誤");return;}
+ hits.clear();SYSTEM_INFO si{};GetSystemInfo(&si);uintptr_t cur=(uintptr_t)si.lpMinimumApplicationAddress,max=(uintptr_t)si.lpMaximumApplicationAddress;size_t n=ValueSize();
+ std::vector<unsigned char>b(CHUNK);
+ while(cur<max&&hits.size()<MAX_HITS){
+  MEMORY_BASIC_INFORMATION m{};if(!VirtualQueryEx(hTarget,(LPCVOID)cur,&m,sizeof(m)))break;
+  uintptr_t base=(uintptr_t)m.BaseAddress,end=base+m.RegionSize;if(end<=cur)break;
+  DWORD p=m.Protect&0xff;bool ok=p==PAGE_READONLY||p==PAGE_READWRITE||p==PAGE_WRITECOPY||p==PAGE_EXECUTE_READ||p==PAGE_EXECUTE_READWRITE||p==PAGE_EXECUTE_WRITECOPY;
+  if(m.State==MEM_COMMIT&&ok&&!(m.Protect&(PAGE_GUARD|PAGE_NOACCESS))){
+   for(uintptr_t a=base;a<end&&hits.size()<MAX_HITS;){
+    SIZE_T ask=(SIZE_T)(std::min)(uintptr_t(CHUNK),end-a),got=0;
+    if(ReadProcessMemory(hTarget,(LPCVOID)a,b.data(),ask,&got)&&got>=n)
+     for(SIZE_T k=0;k+n<=got&&hits.size()<MAX_HITS;++k)if(!memcmp(b.data()+k,want.data(),n)){Hit h{};h.address=a+k;h.old.assign(b.begin()+k,b.begin()+k+n);hits.push_back(std::move(h));}
+    a+=ask;
+   }
+  }cur=end;
+ }
+ baseline=true;ShowHits();Status(L"首次掃描完成，命中 "+std::to_wstring(hits.size())+L" 筆（最多保留 100000 筆）");
+}
+void NextScan(){
+ if(!hTarget||!baseline){Status(L"先做首次掃描");return;}
+ kind=(Kind)SendMessageW(hType,CB_GETCURSEL,0,0);Mode mode=(Mode)SendMessageW(hFilter,CB_GETCURSEL,0,0);
+ wchar_t t[128]{};GetWindowTextW(hValue,t,128);std::vector<unsigned char>want;
+ if(mode==Mode::Exact&&!Parse(t,want)){Status(L"搜尋值格式錯誤");return;}
+ size_t n=ValueSize();std::vector<Hit> keep;keep.reserve(hits.size());
+ for(auto&h:hits){std::vector<unsigned char>now(n);if(!Read(h.address,now.data(),n))continue;bool match=false;
+  if(mode==Mode::Exact)match=!memcmp(now.data(),want.data(),n);
+  else {auto a=Number(now.data()),b=Number(h.old.data());switch(mode){case Mode::Changed:match=a!=b;break;case Mode::Same:match=a==b;break;case Mode::Increased:match=a>b;break;case Mode::Decreased:match=a<b;break;default:break;}}
+  if(match){h.old=std::move(now);keep.push_back(std::move(h));}
+ }
+ hits.swap(keep);ShowHits();Status(L"再次掃描完成，剩餘 "+std::to_wstring(hits.size())+L" 筆");
+}
+void WriteHit(){
+ if(!hTarget){Status(L"尚未附加程序");return;}int r=ListView_GetNextItem(hList,-1,LVNI_SELECTED);
+ if(r<0||(size_t)r>=hits.size()){Status(L"請選取一筆結果");return;}
+ kind=(Kind)SendMessageW(hType,CB_GETCURSEL,0,0);wchar_t t[128]{};GetWindowTextW(hWrite,t,128);std::vector<unsigned char>b;if(!Parse(t,b)){Status(L"寫入值格式錯誤");return;}
+ SIZE_T z=0;if(!WriteProcessMemory(hTarget,(LPVOID)hits[r].address,b.data(),b.size(),&z)||z!=b.size()){Status(L"寫入失敗，錯誤碼 "+std::to_wstring(GetLastError()));return;}
+ hits[r].old=b;ShowHits();ListView_SetItemState(hList,r,LVIS_SELECTED,LVIS_SELECTED);Status(L"寫入完成。這是一般程序寫入，不是 NPT 視圖虛擬化。");
+}
+HWND Label(HWND p,const wchar_t*s,int x,int y,int w){return CreateWindowW(L"STATIC",s,WS_CHILD|WS_VISIBLE,x,y,w,24,p,nullptr,nullptr,nullptr);}
+HWND Button(HWND p,const wchar_t*s,int id,int x,int y,int w){return CreateWindowW(L"BUTTON",s,WS_CHILD|WS_VISIBLE,x,y,w,27,p,(HMENU)(INT_PTR)id,nullptr,nullptr);}
+LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
+ if(m==WM_CREATE){
+  Label(h,L"程序",12,14,45);hProc=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST|WS_VSCROLL,58,10,330,300,h,(HMENU)C_PROCESS,nullptr,nullptr);
+  Button(h,L"重新整理",C_REFRESH,396,10,82);Button(h,L"附加",C_ATTACH,484,10,65);
+  Label(h,L"類型",12,52,45);hType=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,58,48,105,150,h,(HMENU)C_TYPE,nullptr,nullptr);
+  const wchar_t*ts[]={L"Byte",L"4 Bytes",L"8 Bytes",L"Float",L"Double"};for(auto s:ts)SendMessageW(hType,CB_ADDSTRING,0,(LPARAM)s);SendMessageW(hType,CB_SETCURSEL,1,0);
+  Label(h,L"搜尋值",176,52,55);hValue=CreateWindowW(L"EDIT",L"10",WS_CHILD|WS_VISIBLE|WS_BORDER,232,48,90,25,h,(HMENU)C_VALUE,nullptr,nullptr);
+  Button(h,L"首次掃描",C_FIRST,332,47,90);
+  Label(h,L"再次條件",12,88,60);hFilter=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,75,84,125,150,h,(HMENU)C_FILTER,nullptr,nullptr);
+  const wchar_t*fs[]={L"精確數值",L"已變更",L"未變更",L"增加",L"減少"};for(auto s:fs)SendMessageW(hFilter,CB_ADDSTRING,0,(LPARAM)s);SendMessageW(hFilter,CB_SETCURSEL,0,0);
+  Button(h,L"再次掃描",C_NEXT,210,83,90);Label(h,L"寫入",316,88,38);hWrite=CreateWindowW(L"EDIT",L"999",WS_CHILD|WS_VISIBLE|WS_BORDER,354,84,75,25,h,(HMENU)C_WRITEVAL,nullptr,nullptr);
+  Button(h,L"寫入選取",C_WRITE,438,83,90);
+  hList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,12,122,760,405,h,(HMENU)C_LIST,nullptr,nullptr);
+  ListView_SetExtendedListViewStyle(hList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
+  LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;c.pszText=(LPWSTR)L"Address";c.cx=240;ListView_InsertColumn(hList,0,&c);c.pszText=(LPWSTR)L"Value";c.cx=180;ListView_InsertColumn(hList,1,&c);
+  hStatus=CreateWindowW(L"STATIC",L"就緒",WS_CHILD|WS_VISIBLE,12,535,760,25,h,(HMENU)C_STATUS,nullptr,nullptr);Refresh();return 0;
+ }
+ if(m==WM_COMMAND){switch(LOWORD(w)){case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
+ if(m==WM_DESTROY){ClearTarget();PostQuitMessage(0);return 0;}return DefWindowProcW(h,m,w,l);
+}
+int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
+ INITCOMMONCONTROLSEX x{sizeof(x),ICC_LISTVIEW_CLASSES};InitCommonControlsEx(&x);
+ WNDCLASSEXW c{sizeof(c)};c.lpfnWndProc=Proc;c.hInstance=inst;c.hCursor=LoadCursor(nullptr,IDC_ARROW);c.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);c.lpszClassName=L"SvmMemoryLab";
+ if(!RegisterClassExW(&c))return 1;HWND h=CreateWindowExW(0,c.lpszClassName,L"SVM Memory Lab - CE Style Scanner",WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,800,620,nullptr,nullptr,inst,nullptr);
+ if(!h)return 1;ShowWindow(h,show);UpdateWindow(h);MSG msg{};while(GetMessageW(&msg,nullptr,0,0)>0){TranslateMessage(&msg);DispatchMessageW(&msg);}return (int)msg.wParam;
+}
