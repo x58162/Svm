@@ -238,12 +238,12 @@ SvmVmcbPrepareGuestStateTemplate(
 
     // Flat ring-0 code/data segment cache templates.
     state->Cs.Selector = 0x08;
-    state->Cs.Attributes = 0xA09B;    // present, ring 0, code, long mode
+    state->Cs.Attributes = 0x0A9B;    // 12-bit VMCB attr: G=1, L=1, P=1, DPL=0, S=1, code
     state->Cs.Limit = 0xFFFFFFFF;
     state->Cs.Base = 0;
 
     state->Ss.Selector = 0x10;
-    state->Ss.Attributes = 0xC093;    // present, ring 0, writable data
+    state->Ss.Attributes = 0x0C93;    // 12-bit VMCB attr: G=1, D=1, P=1, DPL=0, S=1, writable data
     state->Ss.Limit = 0xFFFFFFFF;
     state->Ss.Base = 0;
 

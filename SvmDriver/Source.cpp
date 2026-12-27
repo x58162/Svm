@@ -167,6 +167,16 @@ static NTSTATUS VerifyCurrentProcessorAffinity(
     return STATUS_SUCCESS;
 }
 
+static BOOLEAN IsAmdProcessor()
+{
+    int cpuInfo[4] = {};
+    __cpuid(cpuInfo, 0);
+    // Genuine vendor string "AuthenticAMD": EBX='Auth', EDX='enti', ECX='cAMD'
+    return cpuInfo[1] == 0x68747541 &&
+           cpuInfo[3] == 0x69746E65 &&
+           cpuInfo[2] == 0x444D4163;
+}
+
 // Read the SVM-related MSRs while executing on the exact target processor.
 // This stage only records state; it deliberately does not modify either MSR.
 static NTSTATUS CaptureProcessorSvmState(
@@ -177,7 +187,8 @@ static NTSTATUS CaptureProcessorSvmState(
     )
 {
     if (TargetProcessor == nullptr || OriginalEfer == nullptr ||
-        OriginalVmHsavePa == nullptr || VmCr == nullptr)
+        OriginalVmHsavePa == nullptr || VmCr == nullptr ||
+        TargetProcessor->Number >= (sizeof(KAFFINITY) * 8))
         return STATUS_INVALID_PARAMETER;
 
     GROUP_AFFINITY targetAffinity = {};
@@ -200,15 +211,34 @@ static NTSTATUS CaptureProcessorSvmState(
     }
     else
     {
-        __try
+        int cpuInfo[4] = {};
+        BOOLEAN svmSupported = FALSE;
+        if (IsAmdProcessor())
         {
-            eferValue = __readmsr(0xC0000080);
-            vmHsavePaValue = __readmsr(0xC0010117);
-            vmCrValue = __readmsr(0xC0010114);
+            __cpuid(cpuInfo, 0x80000000);
+            if ((ULONG)cpuInfo[0] >= 0x80000001)
+            {
+                __cpuid(cpuInfo, 0x80000001);
+                svmSupported = (cpuInfo[2] & (1 << 2)) != 0;
+            }
         }
-        __except (EXCEPTION_EXECUTE_HANDLER)
+
+        if (!svmSupported)
         {
-            status = GetExceptionCode();
+            status = STATUS_NOT_SUPPORTED;
+        }
+        else
+        {
+            __try
+            {
+                eferValue = __readmsr(0xC0000080);
+                vmHsavePaValue = __readmsr(0xC0010117);
+                vmCrValue = __readmsr(0xC0010114);
+            }
+            __except (EXCEPTION_EXECUTE_HANDLER)
+            {
+                status = GetExceptionCode();
+            }
         }
     }
 
@@ -306,13 +336,13 @@ static NTSTATUS ValidatePreparedGuestState(
         (state->Rflags & 0x2) != 0 &&
         state->Cpl == 0 &&
         state->Cs.Selector == 0x08 &&
-        state->Cs.Attributes == 0xA09B &&
+        state->Cs.Attributes == 0x0A9B &&
         state->Cs.Base == 0 && state->Cs.Limit == 0xFFFFFFFF &&
         state->Ss.Selector == 0x10 &&
-        state->Ss.Attributes == 0xC093 &&
+        state->Ss.Attributes == 0x0C93 &&
         state->Ss.Base == 0 && state->Ss.Limit == 0xFFFFFFFF &&
-        state->Ds.Selector == 0x10 && state->Ds.Attributes == 0xC093 &&
-        state->Es.Selector == 0x10 && state->Es.Attributes == 0xC093 &&
+        state->Ds.Selector == 0x10 && state->Ds.Attributes == 0x0C93 &&
+        state->Es.Selector == 0x10 && state->Es.Attributes == 0x0C93 &&
         state->Fs.Selector == 0 && state->Fs.Attributes == 0 &&
         state->Fs.Limit == 0 && state->Fs.Base == 0 &&
         state->Gs.Selector == 0 && state->Gs.Attributes == 0 &&
@@ -669,6 +699,17 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         }
         context->AffinityVerified = TRUE;
 
+        if (!g_SvmStatus.Cpu[i].SvmSupported)
+        {
+            DbgPrint(
+                "[SVM] CPU G%u:N%u does not support SVM (CPUID SVM=NO)\n",
+                context->ProcessorNumber.Group,
+                context->ProcessorNumber.Number
+            );
+            FreeProcessorContexts();
+            return STATUS_NOT_SUPPORTED;
+        }
+
         status = CaptureProcessorSvmState(
             &context->ProcessorNumber,
             &context->OriginalEfer,
@@ -685,13 +726,12 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         context->OriginalEferSaved = TRUE;
         context->OriginalVmHsavePaSaved = TRUE;
 
-        if (!g_SvmStatus.Cpu[i].SvmSupported || (context->VmCr & (1ULL << 4)) != 0)
+        if ((context->VmCr & (1ULL << 4)) != 0)
         {
             DbgPrint(
-                "[SVM] CPU G%u:N%u cannot use SVM (CPUID SVM=%s, VM_CR.SVMDIS=%u)\n",
+                "[SVM] CPU G%u:N%u cannot use SVM (CPUID SVM=YES, VM_CR.SVMDIS=%u)\n",
                 context->ProcessorNumber.Group,
                 context->ProcessorNumber.Number,
-                g_SvmStatus.Cpu[i].SvmSupported ? "YES" : "NO",
                 (ULONG)((context->VmCr >> 4) & 1)
             );
             FreeProcessorContexts();
@@ -1325,38 +1365,73 @@ static ULONG_PTR SvmDiagnosticBroadcastWorker(_In_ ULONG_PTR Context)
     cpu->Group = currentProcessor.Group;
     cpu->Number = currentProcessor.Number;
 
-    __cpuid((int*)cpuInfo, 0x80000000);
-    const ULONG maxExtendedLeaf = cpuInfo[0];
+    if (IsAmdProcessor())
+    {
+        __cpuid((int*)cpuInfo, 0x80000000);
+        const ULONG maxExtendedLeaf = cpuInfo[0];
 
-    if (maxExtendedLeaf >= 0x80000001)
-    {
-        __cpuid((int*)cpuInfo, 0x80000001);
-        cpu->SvmSupported = (cpuInfo[2] & (1 << 2)) != 0;
+        if (maxExtendedLeaf >= 0x80000001)
+        {
+            __cpuid((int*)cpuInfo, 0x80000001);
+            cpu->SvmSupported = (cpuInfo[2] & (1 << 2)) != 0;
+        }
+
+        if (cpu->SvmSupported && maxExtendedLeaf >= 0x8000000A)
+        {
+            __cpuid((int*)cpuInfo, 0x8000000A);
+            cpu->SvmRevision = cpuInfo[0];
+            cpu->MaxAsid = cpuInfo[1];
+            cpu->NptSupported = (cpuInfo[3] & (1 << 0)) != 0;
+            cpu->NripsSupported = (cpuInfo[3] & (1 << 3)) != 0;
+        }
     }
 
-    if (cpu->SvmSupported && maxExtendedLeaf >= 0x8000000A)
-    {
-        __cpuid((int*)cpuInfo, 0x8000000A);
-        cpu->SvmRevision = cpuInfo[0];
-        cpu->MaxAsid = cpuInfo[1];
-        cpu->NptSupported = (cpuInfo[3] & (1 << 0)) != 0;
-        cpu->NripsSupported = (cpuInfo[3] & (1 << 3)) != 0;
-    }
-
-    __try
-    {
-        cpu->Efer = __readmsr(0xC0000080);
-        cpu->VmCr = __readmsr(0xC0010114);
-        cpu->MsrReadSuccess = 1;
-    }
-    __except (EXCEPTION_EXECUTE_HANDLER)
-    {
-        cpu->MsrReadSuccess = 0;
-    }
+    // Do not execute RDMSR at IPI_LEVEL; MSR reads are performed per processor
+    // at PASSIVE_LEVEL after the broadcast completes.
+    cpu->MsrReadSuccess = 0;
 
     // Each processor writes only to its own array element.
     g_DiagnosticProcessorSeen[index] = TRUE;
     return 0;
+}
+
+static VOID ReadDiagnosticMsrsForProcessor(_In_ ULONG Index)
+{
+    SVM_CPU_STATUS* cpu = &g_SvmStatus.Cpu[Index];
+    if (!cpu->SvmSupported || cpu->Number >= (sizeof(KAFFINITY) * 8))
+        return;
+
+    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
+        return;
+
+    GROUP_AFFINITY targetAffinity = {};
+    GROUP_AFFINITY previousAffinity = {};
+    PROCESSOR_NUMBER currentProcessor = {};
+
+    targetAffinity.Group = cpu->Group;
+    targetAffinity.Mask = ((KAFFINITY)1) << cpu->Number;
+    KeSetSystemGroupAffinityThread(&targetAffinity, &previousAffinity);
+    KeGetCurrentProcessorNumberEx(&currentProcessor);
+
+    if (currentProcessor.Group == cpu->Group &&
+        currentProcessor.Number == cpu->Number &&
+        IsAmdProcessor())
+    {
+        __try
+        {
+            cpu->Efer = __readmsr(0xC0000080);
+            cpu->VmCr = __readmsr(0xC0010114);
+            cpu->MsrReadSuccess = 1;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            cpu->Efer = 0;
+            cpu->VmCr = 0;
+            cpu->MsrReadSuccess = 0;
+        }
+    }
+
+    KeRevertToUserGroupAffinityThread(&previousAffinity);
 }
 
 static VOID DiagnoseAllProcessors()
@@ -1411,7 +1486,10 @@ static VOID DiagnoseAllProcessors()
     for (ULONG i = 0; i < processorCount; ++i)
     {
         if (g_DiagnosticProcessorSeen[i])
+        {
+            ReadDiagnosticMsrsForProcessor(i);
             ++successfulCount;
+        }
     }
 
     g_SvmStatus.DiagnosticSuccess =
@@ -1452,7 +1530,7 @@ static VOID DiagnoseAllProcessors()
                     cpu->SvmRevision, cpu->MaxAsid,
                     cpu->NptSupported ? "YES" : "NO",
                     cpu->NripsSupported ? "YES" : "NO",
-                    cpu->MsrReadSuccess ? "OK" : "FAILED",
+                    cpu->MsrReadSuccess ? "OK" : (cpu->SvmSupported ? "FAILED" : "SKIPPED"),
                     (unsigned long long)cpu->Efer,
                     (unsigned long long)cpu->VmCr);
             }
