@@ -72,6 +72,14 @@ typedef struct _SVM_STATUS
 
     SVM_CPU_STATUS Cpu[SVM_MAX_PROCESSORS];
 
+    // NPT smoke-test results returned to user-mode clients.
+    ULONG NptEnabled;
+    ULONG NptTestExecuted;
+    ULONG NptTestPassed;
+    ULONG GuestReadValue;
+    ULONG ShadowWriteValue;
+    ULONG OriginalValue;
+
 } SVM_STATUS, *PSVM_STATUS;
 
 #if defined(_KERNEL_MODE) || defined(_NTDDK_)
