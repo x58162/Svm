@@ -1726,6 +1726,8 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         if (context->Vmcb->Control.ExitCode != SVM_EXIT_NPF ||
             (exitInfo1 & (SVM_NPF_INFO1_PRESENT | SVM_NPF_INFO1_WRITE)) !=
                 (SVM_NPF_INFO1_PRESENT | SVM_NPF_INFO1_WRITE) ||
+            (exitInfo1 & (1ULL << 32)) == 0 ||
+            (exitInfo1 & (1ULL << 33)) != 0 ||
             exitGpa != expectedFaultGpa || guestRip != expectedFaultRip)
         {
             DbgPrint("[SVM][NPF][FAIL] ExitCode=0x%llX Info1=0x%llX GPA=0x%llX expected-GPA=0x%llX RIP=0x%llX expected-RIP=0x%llX\n",
