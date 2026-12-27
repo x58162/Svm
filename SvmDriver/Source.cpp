@@ -443,7 +443,7 @@ static NTSTATUS ValidatePreparedGuestState(
         SvmIsCanonicalGuestAddress(state->Rip) &&
         SvmIsCanonicalGuestAddress(state->Rsp) &&
         state->Rip == Context->GuestMemory.GuestCodeGva &&
-        state->Rsp == Context->GuestMemory.GuestStackGva &&
+        state->Rsp == (Context->GuestMemory.GuestStackGva + SVM_GUEST_PAGE_SIZE - 0x10) &&
         (state->Rflags & 0x2) != 0 &&
         state->Cpl == 0 &&
         state->Cs.Selector == 0x08 &&
@@ -1302,7 +1302,8 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             context->Vmcb,
             context->GuestMemory.GuestCr3,
             context->GuestMemory.GuestCodeGva,
-            context->GuestMemory.GuestStackGva);
+            context->GuestMemory.GuestStackGva +
+                SVM_GUEST_PAGE_SIZE - 0x10);
         if (!NT_SUCCESS(status))
         {
             DbgPrint("[SVM] Guest-state template preparation failed for CPU index %lu: 0x%08X\n",
