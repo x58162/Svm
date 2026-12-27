@@ -310,13 +310,25 @@ SvmGuestMemoryMapPage(
             &resolvedGpa, &resolvedLeaf) ||
         (resolvedGpa & SVM_GUEST_ADDRESS_MASK) !=
             (GuestPhysicalAddress & SVM_GUEST_ADDRESS_MASK))
+    {
+        DbgPrint("[SVM][GUESTMAP][FAIL] GVA walk mismatch GVA=0x%llX resolvedGPA=0x%llX expectedGPA=0x%llX\\n",
+            (unsigned long long)GuestVirtualAddress,
+            (unsigned long long)resolvedGpa,
+            (unsigned long long)GuestPhysicalAddress);
         return STATUS_DATA_ERROR;
+    }
 
     status = SvmNptResolveGpa(Npt, GuestPhysicalAddress, &resolvedHpa, nullptr);
     if (!NT_SUCCESS(status) ||
         (resolvedHpa & SVM_GUEST_ADDRESS_MASK) !=
             ((ULONG64)HostPhysicalAddress.QuadPart & SVM_GUEST_ADDRESS_MASK))
+    {
+        DbgPrint("[SVM][GUESTMAP][FAIL] NPT walk status=0x%08X GPA=0x%llX resolvedHPA=0x%llX expectedHPA=0x%llX\\n",
+            status, (unsigned long long)GuestPhysicalAddress,
+            (unsigned long long)resolvedHpa,
+            (unsigned long long)HostPhysicalAddress.QuadPart);
         return NT_SUCCESS(status) ? STATUS_DATA_ERROR : status;
+    }
 
     return STATUS_SUCCESS;
 }
@@ -351,7 +363,16 @@ SvmGuestMemoryVerifyPageMapping(
             SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX)) !=
             (SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE |
                 SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX))
+    {
+        DbgPrint("[SVM][GUESTMAP][FAIL] Verify GVA=0x%llX resolvedGPA=0x%llX expectedGPA=0x%llX leaf=0x%llX expectedFlags=0x%llX\\n",
+            (unsigned long long)GuestVirtualAddress,
+            (unsigned long long)resolvedGpa,
+            (unsigned long long)ExpectedGuestPhysicalAddress,
+            (unsigned long long)leaf,
+            (unsigned long long)(SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE |
+                SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX));
         return STATUS_DATA_ERROR;
+    }
 
     ULONG64 resolvedHpa = 0;
     NTSTATUS status = SvmNptResolveGpa(
@@ -362,7 +383,13 @@ SvmGuestMemoryVerifyPageMapping(
     const ULONG64 expectedHpaPage =
         (ULONG64)ExpectedHostPhysicalAddress.QuadPart & SVM_GUEST_ADDRESS_MASK;
     if ((resolvedHpa & SVM_GUEST_ADDRESS_MASK) != expectedHpaPage)
+    {
+        DbgPrint("[SVM][GUESTMAP][FAIL] Verify NPT GPA=0x%llX resolvedHPA=0x%llX expectedHPA=0x%llX\\n",
+            (unsigned long long)resolvedGpa,
+            (unsigned long long)resolvedHpa,
+            (unsigned long long)ExpectedHostPhysicalAddress.QuadPart);
         return STATUS_DATA_ERROR;
+    }
 
     *ResolvedGuestPhysicalAddress = resolvedGpa;
     *ResolvedHostPhysicalAddress = resolvedHpa;
