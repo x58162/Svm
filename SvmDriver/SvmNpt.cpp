@@ -79,6 +79,150 @@ SvmNptAllocateBackingPage(
 }
 
 
+static NTSTATUS
+SvmNptAllocateTrackedPage(
+    _Inout_ PSVM_NPT_CONTEXT Context,
+    _Out_ PSVM_NPT_PAGE* Page,
+    _Out_ PHYSICAL_ADDRESS* PhysicalAddress
+    )
+{
+    if (Context == nullptr || Page == nullptr || PhysicalAddress == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    PSVM_NPT_PAGE allocation = nullptr;
+    PHYSICAL_ADDRESS pa = {};
+    NTSTATUS status = SvmNptAllocatePage(&allocation, &pa);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    auto node = static_cast<PSVM_NPT_TABLE_ALLOCATION>(
+        ExAllocatePool2(POOL_FLAG_NON_PAGED, sizeof(SVM_NPT_TABLE_ALLOCATION), 'tNvS'));
+    if (node == nullptr)
+    {
+        MmFreeContiguousMemory(allocation);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    node->VirtualAddress = allocation;
+    node->PhysicalAddress = pa;
+    InsertTailList(&Context->TablePageList, &node->Link);
+    *Page = allocation;
+    *PhysicalAddress = pa;
+    return STATUS_SUCCESS;
+}
+
+static PSVM_NPT_PAGE
+SvmNptFindTableByPhysicalAddress(
+    _In_ const SVM_NPT_CONTEXT* Context,
+    _In_ ULONG64 PhysicalAddress
+    )
+{
+    if (Context == nullptr || IsListEmpty(&Context->TablePageList))
+        return nullptr;
+
+    for (PLIST_ENTRY link = Context->TablePageList.Flink;
+         link != &Context->TablePageList;
+         link = link->Flink)
+    {
+        auto node = CONTAINING_RECORD(link, SVM_NPT_TABLE_ALLOCATION, Link);
+        if (((ULONG64)node->PhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) ==
+            (PhysicalAddress & SVM_NPT_ADDRESS_MASK))
+            return node->VirtualAddress;
+    }
+    return nullptr;
+}
+
+static NTSTATUS
+SvmNptGetOrCreateChild(
+    _Inout_ PSVM_NPT_CONTEXT Context,
+    _Inout_ PSVM_NPT_PAGE Parent,
+    _In_ ULONG Index,
+    _Outptr_ PSVM_NPT_PAGE* Child
+    )
+{
+    if (Context == nullptr || Parent == nullptr || Child == nullptr || Index >= 512)
+        return STATUS_INVALID_PARAMETER;
+
+    ULONG64 entry = Parent->Entry[Index];
+    if ((entry & SVM_NPT_PRESENT) != 0)
+    {
+        *Child = SvmNptFindTableByPhysicalAddress(Context, entry & SVM_NPT_ADDRESS_MASK);
+        return (*Child != nullptr) ? STATUS_SUCCESS : STATUS_NOT_SUPPORTED;
+    }
+
+    PHYSICAL_ADDRESS childPa = {};
+    NTSTATUS status = SvmNptAllocateTrackedPage(Context, Child, &childPa);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    Parent->Entry[Index] =
+        ((ULONG64)childPa.QuadPart & SVM_NPT_ADDRESS_MASK) | SVM_NPT_PERMISSIONS;
+    KeMemoryBarrier();
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS
+SvmNptWalkToLeaf(
+    _Inout_ PSVM_NPT_CONTEXT Context,
+    _In_ ULONG64 GuestPhysicalAddress,
+    _In_ BOOLEAN Create,
+    _Outptr_ PSVM_NPT_PAGE* LeafTable,
+    _Out_ PULONG LeafIndex,
+    _Out_opt_ PULONG64 PathFlags
+    )
+{
+    if (Context == nullptr || Context->Pml4 == nullptr ||
+        LeafTable == nullptr || LeafIndex == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    const ULONG i4 = (ULONG)((GuestPhysicalAddress >> 39) & 0x1FF);
+    const ULONG i3 = (ULONG)((GuestPhysicalAddress >> 30) & 0x1FF);
+    const ULONG i2 = (ULONG)((GuestPhysicalAddress >> 21) & 0x1FF);
+    const ULONG i1 = (ULONG)((GuestPhysicalAddress >> 12) & 0x1FF);
+
+    PSVM_NPT_PAGE pdpt = nullptr, pd = nullptr, pt = nullptr;
+    NTSTATUS status;
+
+    if (Create)
+    {
+        status = SvmNptGetOrCreateChild(Context, Context->Pml4, i4, &pdpt);
+        if (!NT_SUCCESS(status)) return status;
+        status = SvmNptGetOrCreateChild(Context, pdpt, i3, &pd);
+        if (!NT_SUCCESS(status)) return status;
+        status = SvmNptGetOrCreateChild(Context, pd, i2, &pt);
+        if (!NT_SUCCESS(status)) return status;
+    }
+    else
+    {
+        const ULONG64 e4 = Context->Pml4->Entry[i4];
+        if ((e4 & SVM_NPT_PRESENT) == 0) return STATUS_NOT_FOUND;
+        pdpt = SvmNptFindTableByPhysicalAddress(Context, e4 & SVM_NPT_ADDRESS_MASK);
+        if (pdpt == nullptr) return STATUS_NOT_SUPPORTED;
+
+        const ULONG64 e3 = pdpt->Entry[i3];
+        if ((e3 & SVM_NPT_PRESENT) == 0) return STATUS_NOT_FOUND;
+        pd = SvmNptFindTableByPhysicalAddress(Context, e3 & SVM_NPT_ADDRESS_MASK);
+        if (pd == nullptr) return STATUS_NOT_SUPPORTED;
+
+        const ULONG64 e2 = pd->Entry[i2];
+        if ((e2 & SVM_NPT_PRESENT) == 0) return STATUS_NOT_FOUND;
+        pt = SvmNptFindTableByPhysicalAddress(Context, e2 & SVM_NPT_ADDRESS_MASK);
+        if (pt == nullptr) return STATUS_NOT_SUPPORTED;
+    }
+
+    *LeafTable = pt;
+    *LeafIndex = i1;
+    if (PathFlags != nullptr)
+    {
+        *PathFlags = Context->Pml4->Entry[i4] & SVM_NPT_PERMISSIONS;
+        *PathFlags &= (pdpt->Entry[i3] & SVM_NPT_PERMISSIONS);
+        *PathFlags &= (pd->Entry[i2] & SVM_NPT_PERMISSIONS);
+    }
+    return STATUS_SUCCESS;
+}
+
+
+
 NTSTATUS
 SvmNptMapPage(
     _Inout_ PSVM_NPT_CONTEXT Context,
@@ -95,22 +239,18 @@ SvmNptMapPage(
         (EntryFlags & SVM_NPT_PRESENT) == 0)
         return STATUS_INVALID_PARAMETER;
 
-    const ULONG rootPml4 = (ULONG)((Context->TestGpa >> 39) & 0x1FF);
-    const ULONG rootPdpt = (ULONG)((Context->TestGpa >> 30) & 0x1FF);
-    const ULONG rootPd = (ULONG)((Context->TestGpa >> 21) & 0x1FF);
-    const ULONG pml4 = (ULONG)((GuestPhysicalAddress >> 39) & 0x1FF);
-    const ULONG pdpt = (ULONG)((GuestPhysicalAddress >> 30) & 0x1FF);
-    const ULONG pd = (ULONG)((GuestPhysicalAddress >> 21) & 0x1FF);
-    const ULONG pt = (ULONG)((GuestPhysicalAddress >> 12) & 0x1FF);
+    PSVM_NPT_PAGE leaf = nullptr;
+    ULONG index = 0;
+    NTSTATUS status = SvmNptWalkToLeaf(
+        Context, GuestPhysicalAddress, TRUE, &leaf, &index, nullptr);
+    if (!NT_SUCCESS(status))
+        return status;
 
-    if (pml4 != rootPml4 || pdpt != rootPdpt || pd != rootPd)
-        return STATUS_NOT_SUPPORTED;
+    leaf->Entry[index] =
+        ((ULONG64)HostPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) | EntryFlags;
+    KeMemoryBarrier();
 
-    Context->Pt->Entry[pt] =
-        ((ULONG64)HostPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) |
-        EntryFlags;
-
-    const ULONG64 entry = Context->Pt->Entry[pt];
+    const ULONG64 entry = leaf->Entry[index];
     if ((entry & SVM_NPT_ADDRESS_MASK) !=
             ((ULONG64)HostPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) ||
         (entry & (SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER | SVM_NPT_NO_EXECUTE)) !=
@@ -124,7 +264,6 @@ SvmNptMapPage(
     return STATUS_SUCCESS;
 }
 
-
 NTSTATUS
 SvmNptSetPageWrite(
     _Inout_ PSVM_NPT_CONTEXT Context,
@@ -133,35 +272,26 @@ SvmNptSetPageWrite(
     )
 {
     if (Context == nullptr || !Context->Verified ||
-        Context->Pt == nullptr ||
         (GuestPhysicalAddress & (SVM_NPT_PAGE_SIZE - 1)) != 0)
         return STATUS_INVALID_PARAMETER;
 
-    const ULONG rootPml4 = (ULONG)((Context->TestGpa >> 39) & 0x1FF);
-    const ULONG rootPdpt = (ULONG)((Context->TestGpa >> 30) & 0x1FF);
-    const ULONG rootPd = (ULONG)((Context->TestGpa >> 21) & 0x1FF);
-    const ULONG pml4 = (ULONG)((GuestPhysicalAddress >> 39) & 0x1FF);
-    const ULONG pdpt = (ULONG)((GuestPhysicalAddress >> 30) & 0x1FF);
-    const ULONG pd = (ULONG)((GuestPhysicalAddress >> 21) & 0x1FF);
-    const ULONG pt = (ULONG)((GuestPhysicalAddress >> 12) & 0x1FF);
+    PSVM_NPT_PAGE leaf = nullptr;
+    ULONG index = 0;
+    NTSTATUS status = SvmNptWalkToLeaf(
+        Context, GuestPhysicalAddress, FALSE, &leaf, &index, nullptr);
+    if (!NT_SUCCESS(status))
+        return status;
 
-    if (pml4 != rootPml4 || pdpt != rootPdpt || pd != rootPd)
-        return STATUS_NOT_SUPPORTED;
-
-    ULONG64* leaf = &Context->Pt->Entry[pt];
-    if ((*leaf & SVM_NPT_PRESENT) == 0)
+    ULONG64* entry = &leaf->Entry[index];
+    if ((*entry & SVM_NPT_PRESENT) == 0)
         return STATUS_NOT_FOUND;
 
-    if (EnableWrite)
-        *leaf |= SVM_NPT_WRITE;
-    else
-        *leaf &= ~SVM_NPT_WRITE;
+    if (EnableWrite) *entry |= SVM_NPT_WRITE;
+    else *entry &= ~SVM_NPT_WRITE;
     KeMemoryBarrier();
 
-    ULONG64 resolvedHpa = 0;
-    ULONG64 effectiveFlags = 0;
-    NTSTATUS status = SvmNptResolveGpa(
-        Context, GuestPhysicalAddress, &resolvedHpa, &effectiveFlags);
+    ULONG64 resolvedHpa = 0, effectiveFlags = 0;
+    status = SvmNptResolveGpa(Context, GuestPhysicalAddress, &resolvedHpa, &effectiveFlags);
     if (!NT_SUCCESS(status))
         return status;
 
@@ -185,54 +315,49 @@ SvmNptResolveGpa(
     _Out_opt_ PULONG64 EffectiveFlags
     )
 {
-    if (Context == nullptr || !Context->Verified ||
-        Context->Pml4 == nullptr || Context->Pdpt == nullptr ||
-        Context->Pd == nullptr || Context->Pt == nullptr ||
+    if (Context == nullptr || !Context->Verified || Context->Pml4 == nullptr ||
         HostPhysicalAddress == nullptr ||
         (GuestPhysicalAddress & ~(SVM_NPT_ADDRESS_MASK | 0xFFFULL)) != 0)
         return STATUS_INVALID_PARAMETER;
 
-    const ULONG pml4Index = (ULONG)((GuestPhysicalAddress >> 39) & 0x1FF);
-    const ULONG pdptIndex = (ULONG)((GuestPhysicalAddress >> 30) & 0x1FF);
-    const ULONG pdIndex = (ULONG)((GuestPhysicalAddress >> 21) & 0x1FF);
-    const ULONG ptIndex = (ULONG)((GuestPhysicalAddress >> 12) & 0x1FF);
-    const ULONG64 offset = GuestPhysicalAddress & 0xFFFULL;
+    PSVM_NPT_PAGE leaf = nullptr;
+    ULONG index = 0;
+    NTSTATUS status = SvmNptWalkToLeaf(
+        const_cast<PSVM_NPT_CONTEXT>(Context), GuestPhysicalAddress,
+        FALSE, &leaf, &index, nullptr);
+    if (!NT_SUCCESS(status))
+        return status;
 
-    const ULONG64 pml4e = Context->Pml4->Entry[pml4Index];
-    const ULONG64 pdpte = Context->Pdpt->Entry[pdptIndex];
-    const ULONG64 pde = Context->Pd->Entry[pdIndex];
-    const ULONG64 pte = Context->Pt->Entry[ptIndex];
+    const ULONG i4 = (ULONG)((GuestPhysicalAddress >> 39) & 0x1FF);
+    const ULONG i3 = (ULONG)((GuestPhysicalAddress >> 30) & 0x1FF);
+    const ULONG i2 = (ULONG)((GuestPhysicalAddress >> 21) & 0x1FF);
+    const ULONG64 e4 = Context->Pml4->Entry[i4];
+    const PSVM_NPT_PAGE pdpt = SvmNptFindTableByPhysicalAddress(
+        Context, e4 & SVM_NPT_ADDRESS_MASK);
+    if (pdpt == nullptr) return STATUS_NOT_SUPPORTED;
+    const ULONG64 e3 = pdpt->Entry[i3];
+    const PSVM_NPT_PAGE pd = SvmNptFindTableByPhysicalAddress(
+        Context, e3 & SVM_NPT_ADDRESS_MASK);
+    if (pd == nullptr) return STATUS_NOT_SUPPORTED;
+    const ULONG64 e2 = pd->Entry[i2];
 
-    if ((pml4e & SVM_NPT_PRESENT) == 0 ||
-        (pdpte & SVM_NPT_PRESENT) == 0 ||
-        (pde & SVM_NPT_PRESENT) == 0 ||
-        (pte & SVM_NPT_PRESENT) == 0)
+    const ULONG64 pte = leaf->Entry[index];
+    if ((pte & SVM_NPT_PRESENT) == 0)
         return STATUS_NOT_FOUND;
 
-    if ((pml4e & SVM_NPT_ADDRESS_MASK) !=
-            ((ULONG64)Context->PdptPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) ||
-        (pdpte & SVM_NPT_ADDRESS_MASK) !=
-            ((ULONG64)Context->PdPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) ||
-        (pde & SVM_NPT_ADDRESS_MASK) !=
-            ((ULONG64)Context->PtPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK))
-        return STATUS_NOT_SUPPORTED;
-
-    *HostPhysicalAddress = (pte & SVM_NPT_ADDRESS_MASK) | offset;
+    *HostPhysicalAddress = (pte & SVM_NPT_ADDRESS_MASK) |
+        (GuestPhysicalAddress & 0xFFFULL);
 
     if (EffectiveFlags != nullptr)
     {
         ULONG64 flags = SVM_NPT_PRESENT;
-        if ((pml4e & SVM_NPT_WRITE) && (pdpte & SVM_NPT_WRITE) &&
-            (pde & SVM_NPT_WRITE) && (pte & SVM_NPT_WRITE))
-            flags |= SVM_NPT_WRITE;
-        if ((pml4e & SVM_NPT_USER) && (pdpte & SVM_NPT_USER) &&
-            (pde & SVM_NPT_USER) && (pte & SVM_NPT_USER))
-            flags |= SVM_NPT_USER;
-        if ((pml4e | pdpte | pde | pte) & SVM_NPT_NO_EXECUTE)
-            flags |= SVM_NPT_NO_EXECUTE;
+        if ((e4 & SVM_NPT_WRITE) && (e3 & SVM_NPT_WRITE) &&
+            (e2 & SVM_NPT_WRITE) && (pte & SVM_NPT_WRITE)) flags |= SVM_NPT_WRITE;
+        if ((e4 & SVM_NPT_USER) && (e3 & SVM_NPT_USER) &&
+            (e2 & SVM_NPT_USER) && (pte & SVM_NPT_USER)) flags |= SVM_NPT_USER;
+        if ((e4 | e3 | e2 | pte) & SVM_NPT_NO_EXECUTE) flags |= SVM_NPT_NO_EXECUTE;
         *EffectiveFlags = flags;
     }
-
     return STATUS_SUCCESS;
 }
 
@@ -243,20 +368,23 @@ SvmNptFree(
 {
     if (Context == nullptr)
         return;
-
     PAGED_CODE();
 
     if (Context->BackingPage != nullptr)
         MmFreeContiguousMemory(Context->BackingPage);
-    if (Context->Pt != nullptr)
-        MmFreeContiguousMemory(Context->Pt);
-    if (Context->Pd != nullptr)
-        MmFreeContiguousMemory(Context->Pd);
-    if (Context->Pdpt != nullptr)
-        MmFreeContiguousMemory(Context->Pdpt);
-    if (Context->Pml4 != nullptr)
-        MmFreeContiguousMemory(Context->Pml4);
 
+    if (Context->TablePageList.Flink != nullptr &&
+        Context->TablePageList.Blink != nullptr)
+    {
+        while (!IsListEmpty(&Context->TablePageList))
+        {
+            PLIST_ENTRY link = RemoveHeadList(&Context->TablePageList);
+            auto node = CONTAINING_RECORD(link, SVM_NPT_TABLE_ALLOCATION, Link);
+            if (node->VirtualAddress != nullptr)
+                MmFreeContiguousMemory(node->VirtualAddress);
+            ExFreePoolWithTag(node, 'tNvS');
+        }
+    }
     RtlZeroMemory(Context, sizeof(*Context));
 }
 
@@ -271,6 +399,7 @@ SvmNptBuildAndVerify(
 
     PAGED_CODE();
     RtlZeroMemory(Context, sizeof(*Context));
+    InitializeListHead(&Context->TablePageList);
 
     const ULONG pml4Index = (ULONG)((TestGpa >> 39) & 0x1FF);
     const ULONG pdptIndex = (ULONG)((TestGpa >> 30) & 0x1FF);
@@ -278,19 +407,19 @@ SvmNptBuildAndVerify(
     const ULONG ptIndex = (ULONG)((TestGpa >> 12) & 0x1FF);
     const ULONG64 offset = TestGpa & 0xFFFULL;
 
-    NTSTATUS status = SvmNptAllocatePage(&Context->Pml4, &Context->Pml4PhysicalAddress);
+    NTSTATUS status = SvmNptAllocateTrackedPage(Context, &Context->Pml4, &Context->Pml4PhysicalAddress);
     if (!NT_SUCCESS(status))
         goto Failure;
 
-    status = SvmNptAllocatePage(&Context->Pdpt, &Context->PdptPhysicalAddress);
+    status = SvmNptAllocateTrackedPage(Context, &Context->Pdpt, &Context->PdptPhysicalAddress);
     if (!NT_SUCCESS(status))
         goto Failure;
 
-    status = SvmNptAllocatePage(&Context->Pd, &Context->PdPhysicalAddress);
+    status = SvmNptAllocateTrackedPage(Context, &Context->Pd, &Context->PdPhysicalAddress);
     if (!NT_SUCCESS(status))
         goto Failure;
 
-    status = SvmNptAllocatePage(&Context->Pt, &Context->PtPhysicalAddress);
+    status = SvmNptAllocateTrackedPage(Context, &Context->Pt, &Context->PtPhysicalAddress);
     if (!NT_SUCCESS(status))
         goto Failure;
 
