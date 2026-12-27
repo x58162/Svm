@@ -19,6 +19,9 @@
 
 // AMD SVM architectural VMEXIT codes used by the isolated smoke test.
 #define SVM_EXIT_HLT                0x0000000000000078ULL
+#define SVM_EXIT_NPF                0x0000000000000400ULL
+#define SVM_NPF_INFO1_PRESENT       (1ULL << 0)
+#define SVM_NPF_INFO1_WRITE         (1ULL << 1)
 #define SVM_EXIT_VMMCALL            0x0000000000000081ULL
 #define SVM_GUEST_VMMCALL_SIGNATURE 0x314D5653UL /* "SVM1" */
 
