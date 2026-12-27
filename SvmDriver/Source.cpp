@@ -1198,7 +1198,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 
     PSVM_PROCESSOR_CONTEXT context = &g_ProcessorContexts[0];
     if (!context->AffinityVerified || !context->SvmAllowed ||
-        !context->VmcbVerified ||
+        !context->VmcbVerified || !context->HostStateVmcbVerified ||
 #if SVM_SVM_ONLY_MODE
         context->NptConnected ||
 #else
@@ -1285,10 +1285,12 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 
     const ULONG64 vmcbPa = (ULONG64)context->VmcbPhysicalAddress.QuadPart;
     const ULONG64 hsavePa = (ULONG64)context->HsavePhysicalAddress.QuadPart;
-    if (vmcbPa == 0 || hsavePa == 0 ||
+    const ULONG64 hostStateVmcbPa = (ULONG64)context->HostStateVmcbPhysicalAddress.QuadPart;
+    if (vmcbPa == 0 || hsavePa == 0 || hostStateVmcbPa == 0 ||
         (vmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
         (hsavePa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
-        vmcbPa == hsavePa)
+        (hostStateVmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        vmcbPa == hsavePa || vmcbPa == hostStateVmcbPa || hsavePa == hostStateVmcbPa)
     {
         KeRevertToUserGroupAffinityThread(&previousAffinity);
         return STATUS_DATATYPE_MISALIGNMENT;
@@ -1296,10 +1298,9 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 
     // The smoke guest executes only MOV EAX,imm32; VMMCALL. This minimal
     // payload does not use VMLOAD/VMSAVE-managed FS/GS/TR/LDTR or syscall MSRs.
-    // The VMRUN wrapper performs CLGI immediately before VMRUN and STGI
-    // immediately after VMEXIT. AMD requires GIF to be cleared before the
-    // transition; VMEXIT clears GIF again, so the host must restore it before
-    // returning to Windows or the OS can appear frozen (pending interrupts).
+    // The VMRUN wrapper clears GIF, saves host VMLOAD-managed state, loads
+    // Guest additional state, executes VMRUN, restores host additional state,
+    // then restores GIF before returning to Windows.
     context->Vmcb->Control.ExitCode = 0;
     context->Vmcb->Control.ExitInfo1 = 0;
     context->Vmcb->Control.ExitInfo2 = 0;
