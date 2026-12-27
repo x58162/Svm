@@ -251,7 +251,9 @@ SvmGuestMemoryMapPage(
         (GuestVirtualAddress & (SVM_GUEST_PAGE_SIZE - 1)) != 0 ||
         GuestVirtualAddress > 0x00007FFFFFFFFFFFULL ||
         (GuestPhysicalAddress & (SVM_GUEST_PAGE_SIZE - 1)) != 0 ||
+        (GuestPhysicalAddress & ~SVM_GUEST_ADDRESS_MASK) != 0 ||
         (HostPhysicalAddress.QuadPart & (SVM_GUEST_PAGE_SIZE - 1)) != 0 ||
+        (((ULONG64)HostPhysicalAddress.QuadPart & ~SVM_GUEST_ADDRESS_MASK) != 0) ||
         (EntryFlags & ~(SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE |
             SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX)) != 0 ||
         (EntryFlags & SVM_GUEST_PTE_PRESENT) == 0)
@@ -311,6 +313,11 @@ SvmGuestMemoryBuildAndVerify(
         return STATUS_INVALID_PARAMETER;
 
     PAGED_CODE();
+    if (!IdentityMap &&
+        GuestGpaBase > (SVM_GUEST_ADDRESS_MASK -
+            (SVM_GUEST_GPA_STRIDE - SVM_GUEST_PAGE_SIZE)))
+        return STATUS_INTEGER_OVERFLOW;
+
     RtlZeroMemory(Context, sizeof(*Context));
     InitializeListHead(&Context->AdditionalTablePages);
     Context->GuestGpaBase = GuestGpaBase;
