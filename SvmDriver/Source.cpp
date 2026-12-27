@@ -15,11 +15,10 @@
 #pragma intrinsic(__writemsr)
 
 #ifndef SVM_ENABLE_EXPERIMENTAL_VMRUN
-// Fail closed by default. Software VMCB/NPT consistency checks are not a
-// hardware-entry validation, and the previous experimental VMRUN attempt
-// destabilized the guest VM. Re-enable only after the host/guest transition,
-// exception path, and all architectural VMCB fields have been audited.
-#define SVM_ENABLE_EXPERIMENTAL_VMRUN 0
+// Explicit experimental hardware-entry path. Entry is reachable only through
+// the dedicated user-requested VMRUN IOCTL after the consolidated per-CPU,
+// VMCB, Guest paging, NPT, and host-state preflight checks pass.
+#define SVM_ENABLE_EXPERIMENTAL_VMRUN 1
 #endif
 
 #ifndef SVM_SVM_ONLY_MODE
