@@ -73,8 +73,7 @@ SvmVmrunInstructionRaw PROC FRAME
     mov     rax, qword ptr [rsp+8]
     db      0Fh, 01h, 0DAh       ; VMLOAD RAX - restore host FS/GS/TR/MSRs
     mov     rax, qword ptr [rsp]
-    mov     cr2, rax             ; restore host CR2 before pending interrupts
-    db      0Fh, 01h, 0DCh       ; STGI - restore host interrupt delivery
+    mov     cr2, rax             ; restore host CR2; C++ restores host SVM MSRs before STGI
 
     add     rsp, 16
     pop     r15
