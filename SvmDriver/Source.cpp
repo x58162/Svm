@@ -1646,7 +1646,7 @@ static NTSTATUS PrepareProcessRangeSnapshot(
             &resolvedGpa, &resolvedHpa);
         if (!NT_SUCCESS(status))
         {
-            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] RANGE WALK page=%lu/%lu status=0x%08X GVA=0x%llX\\n",
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] RANGE WALK page=%lu/%lu status=0x%08X GVA=0x%llX\n",
                 i + 1, pageCount, status, (unsigned long long)guestVa);
             return status;
         }
@@ -1656,7 +1656,7 @@ static NTSTATUS PrepareProcessRangeSnapshot(
         if (RtlCompareMemory(originalPage, shadowPage, SVM_GUEST_PAGE_SIZE) !=
             SVM_GUEST_PAGE_SIZE)
         {
-            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] SHADOW COPY page=%lu/%lu mismatch\\n",
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] SHADOW COPY page=%lu/%lu mismatch\n",
                 i + 1, pageCount);
             return STATUS_DATA_ERROR;
         }
@@ -1673,20 +1673,20 @@ static NTSTATUS PrepareProcessRangeSnapshot(
         if (shadowReadback != probeWord || originalReadback != originalWord ||
             *(volatile ULONG*)shadowPage != originalWord)
         {
-            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] HOST SHADOW ISOLATION page=%lu/%lu original=%08X shadow=%08X expected=%08X\\n",
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] HOST SHADOW ISOLATION page=%lu/%lu original=%08X shadow=%08X expected=%08X\n",
                 i + 1, pageCount, originalReadback,
                 *(volatile ULONG*)shadowPage, originalWord);
             return STATUS_DATA_ERROR;
         }
 
-        SVM_EVENT("[SVM][NPT][PROCESS] RANGE WALK PASS page=%lu/%lu GVA=0x%llX GPA=0x%llX HPA=0x%llX; SHADOW COPY PASS; HOST SHADOW ISOLATION PASS\\n",
+        SVM_EVENT("[SVM][NPT][PROCESS] RANGE WALK PASS page=%lu/%lu GVA=0x%llX GPA=0x%llX HPA=0x%llX; SHADOW COPY PASS; HOST SHADOW ISOLATION PASS\n",
             i + 1, pageCount, (unsigned long long)guestVa,
             (unsigned long long)resolvedGpa,
             (unsigned long long)resolvedHpa);
     }
 
     KeMemoryBarrier();
-    SVM_EVENT("[SVM][NPT][PROCESS] RANGE VERIFY PASS PID=%lu VA=0x%llX Length=0x%X Pages=%lu; page-table and NPT translations verified; host shadow isolation verified; VMRUN not executed\\n",
+    SVM_EVENT("[SVM][NPT][PROCESS] RANGE VERIFY PASS PID=%lu VA=0x%llX Length=0x%X Pages=%lu; page-table and NPT translations verified; host shadow isolation verified; VMRUN not executed\n",
         Request->ProcessId, (unsigned long long)Request->Address,
         Request->Length, pageCount);
     return STATUS_SUCCESS;
