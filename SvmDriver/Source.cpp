@@ -742,6 +742,33 @@ SvmVmrunPreflight(
         if (!NT_SUCCESS(status))
             return status;
 
+        // Recheck the selected word immediately before hardware entry. The
+        // target page is pinned, but another thread in the target process may
+        // still change its contents after MAP_PROCESS_RANGE staged the copy.
+        // Refuse VMRUN if either the original or the private shadow no longer
+        // contains the caller's expected value.
+        const ULONG rangePageOffset =
+            Context->RangeTestOffset & (ULONG)(SVM_GUEST_PAGE_SIZE - 1);
+        if (Context->RangeTestOffset >
+                (Context->TargetRangePageCount * SVM_GUEST_PAGE_SIZE) -
+                    sizeof(ULONG) ||
+            Context->TargetRangePages[rangePageIndex].ShadowPage == nullptr)
+            return STATUS_INVALID_DEVICE_STATE;
+
+        const ULONG rangeOriginalValue = *(volatile ULONG*)(
+            (PUCHAR)Context->TargetRangeSystemVa + Context->RangeTestOffset);
+        const ULONG rangeShadowValue = *(volatile ULONG*)(
+            (PUCHAR)Context->TargetRangePages[rangePageIndex].ShadowPage +
+            rangePageOffset);
+        if (rangeOriginalValue != Context->RangeTestExpectedValue ||
+            rangeShadowValue != Context->RangeTestExpectedValue)
+        {
+            DbgPrint("[SVM][PREFLIGHT][FAIL] RANGE value changed before VMRUN Original=%lu Shadow=%lu Expected=%lu; Guest entry refused\\n",
+                rangeOriginalValue, rangeShadowValue,
+                Context->RangeTestExpectedValue);
+            return STATUS_REVISION_MISMATCH;
+        }
+
         // Every dynamically allocated Guest page-table page must also have
         // a valid NPT translation to its pinned host backing page.
         for (PLIST_ENTRY link = Context->GuestMemory.AdditionalTablePages.Flink;
