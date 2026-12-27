@@ -148,7 +148,7 @@
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <ClCompile>
-      <PreprocessorDefinitions>SVM_VERBOSE_LOG;SVM_ENABLE_EXPERIMENTAL_VMRUN=1;SVM_ALLOW_VMWARE_NESTED_SVM=1;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions>SVM_VERBOSE_LOG;SVM_ENABLE_EXPERIMENTAL_VMRUN=1;SVM_ALLOW_VMWARE_NESTED_SVM=1;SVM_SVM_ONLY_MODE=0;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories>$(SolutionDir)Shared;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
       <TreatWarningAsError>false</TreatWarningAsError>
     </ClCompile>
