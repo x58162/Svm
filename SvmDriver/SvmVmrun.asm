@@ -32,15 +32,16 @@ SvmVmloadRaw PROC
     ret
 SvmVmloadRaw ENDP
 
-; VOID SvmVmrunInstructionRaw(ULONG64 GuestVmcbPA, ULONG64 HostCr2)
+; VOID SvmVmrunInstructionRaw(ULONG64 GuestVmcbPA, ULONG64 HostCr2,
+;                                  ULONG64 HostStateVmcbPA)
 ;
-; This minimal Guest payload uses integer MOV/CMP/store/VMMCALL/HLT only.
-; It never accesses VMLOAD/VMSAVE-managed FS/GS/TR/LDTR or syscall state, nor
-; SIMD/FPU state, so the host's additional state remains untouched.
+; Save the Windows host's VMLOAD-managed state before VMRUN and restore it
+; immediately after VMEXIT. The Guest payload uses integer MOV/CMP/store/
+; VMMCALL/HLT only and never touches SIMD/FPU state.
 ;
-; VMRUN does not save/restore CR2. Preserve it on the host stack and restore it
-; immediately after VMRUN, before STGI can deliver a pending host interrupt.
-; Do not carry volatile GPR values across VMRUN; preserve Windows nonvolatiles.
+; VMRUN does not save/restore host CR2. Restore CR2 and VMLOAD-managed host
+; state before STGI can deliver a pending host interrupt. Preserve Windows
+; nonvolatile GPRs and keep all transition arguments on the host stack.
 SvmVmrunInstructionRaw PROC FRAME
     push    rbx
     .pushreg rbx
@@ -58,19 +59,24 @@ SvmVmrunInstructionRaw PROC FRAME
     .pushreg r14
     push    r15
     .pushreg r15
-    sub     rsp, 8
-    .allocstack 8
+    sub     rsp, 16
+    .allocstack 16
     .endprolog
 
     mov     qword ptr [rsp], rdx ; host CR2 snapshot
+    mov     qword ptr [rsp+8], r8 ; host VMLOAD state VMCB PA
+    mov     rax, qword ptr [rsp+8]
+    db      0Fh, 01h, 0DBh       ; VMSAVE RAX - preserve host FS/GS/TR/MSRs
     mov     rax, rcx             ; Guest VMCB physical address
     db      0Fh, 01h, 0DDh       ; CLGI - defer maskable interrupts during entry
     db      0Fh, 01h, 0D8h       ; VMRUN RAX
+    mov     rax, qword ptr [rsp+8]
+    db      0Fh, 01h, 0DAh       ; VMLOAD RAX - restore host FS/GS/TR/MSRs
     mov     rax, qword ptr [rsp]
     mov     cr2, rax             ; restore host CR2 before pending interrupts
     db      0Fh, 01h, 0DCh       ; STGI - restore host interrupt delivery
 
-    add     rsp, 8
+    add     rsp, 16
     pop     r15
     pop     r14
     pop     r13
