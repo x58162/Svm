@@ -1200,6 +1200,73 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
     return STATUS_SUCCESS;
 }
 
+// Snapshot one caller-selected 32-bit process value into the private NPT
+// shadow pair. This is deliberately read-only with respect to the target process.
+static NTSTATUS PrepareProcessValueSnapshot(
+    _In_ const SVM_PROCESS_VALUE_REQUEST* Request,
+    _Inout_ PSVM_PROCESSOR_CONTEXT Context
+    )
+{
+    if (Request == nullptr || Context == nullptr ||
+        Request->ProcessId == 0 || Request->Reserved != 0 ||
+        Request->Address == 0 ||
+        Request->Address > (ULONG64)MmHighestUserAddress ||
+        (Request->Address & (sizeof(ULONG) - 1)) != 0 ||
+        (Request->Address & 0xFFFULL) > (0x1000ULL - sizeof(ULONG)) ||
+        Context->GuestMemory.TestOriginalPage == nullptr ||
+        Context->GuestMemory.TestShadowPage == nullptr ||
+        Context->GuestMemory.CodePage == nullptr)
+        return STATUS_INVALID_PARAMETER;
+
+    PEPROCESS targetProcess = nullptr;
+    NTSTATUS status = PsLookupProcessByProcessId(
+        (HANDLE)(ULONG_PTR)Request->ProcessId, &targetProcess);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    ULONG observed = 0;
+    SIZE_T copied = 0;
+    status = MmCopyVirtualMemory(
+        targetProcess,
+        (PVOID)(ULONG_PTR)Request->Address,
+        PsGetCurrentProcess(),
+        &observed,
+        sizeof(observed),
+        KernelMode,
+        &copied);
+    ObDereferenceObject(targetProcess);
+
+    if (!NT_SUCCESS(status) || copied != sizeof(observed))
+        return NT_SUCCESS(status) ? STATUS_PARTIAL_COPY : status;
+    if (observed != Request->ExpectedValue)
+    {
+        DbgPrint("[SVM][NPT][PROCESS] Stale value at PID=%lu VA=0x%llX observed=%lu expected=%lu\\n",
+            Request->ProcessId, (unsigned long long)Request->Address,
+            observed, Request->ExpectedValue);
+        return STATUS_REVISION_MISMATCH;
+    }
+
+    // The target process is only read. The guest-visible leaf continues to
+    // map TestShadowHostPa; the original snapshot remains host-only.
+    RtlZeroMemory(Context->GuestMemory.TestOriginalPage, SVM_GUEST_PAGE_SIZE);
+    RtlZeroMemory(Context->GuestMemory.TestShadowPage, SVM_GUEST_PAGE_SIZE);
+    *(volatile ULONG*)Context->GuestMemory.TestOriginalPage = observed;
+    *(volatile ULONG*)Context->GuestMemory.TestShadowPage = observed;
+
+    // NPT payload encoding: CMP ECX, imm32 at byte 14; MOV [RAX], imm32 at 22.
+    UCHAR* code = (UCHAR*)Context->GuestMemory.CodePage;
+    RtlCopyMemory(code + 14, &Request->ExpectedValue, sizeof(ULONG));
+    RtlCopyMemory(code + 22, &Request->ReplacementValue, sizeof(ULONG));
+    Context->GuestMemory.TestExpectedValue = Request->ExpectedValue;
+    Context->GuestMemory.TestReplacementValue = Request->ReplacementValue;
+    KeMemoryBarrier();
+
+    DbgPrint("[SVM][NPT][PROCESS] Snapshot PASS PID=%lu VA=0x%llX value=%lu replacement=%lu; target remains read-only\\n",
+        Request->ProcessId, (unsigned long long)Request->Address,
+        observed, Request->ReplacementValue);
+    return STATUS_SUCCESS;
+}
+
 // Execute the deterministic VMMCALL payload on one pinned logical CPU.
 // This is deliberately opt-in through IOCTL_SVM_RUN_VMRUN; DriverEntry and
 // resource allocation never enter SVM. The caller holds g_VmcbMutex at PASSIVE_LEVEL.
@@ -1481,15 +1548,20 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     // page remained 100; this is the first end-to-end NPT data-path assertion.
     const ULONG shadowValue = *(volatile ULONG*)context->GuestMemory.TestShadowPage;
     const ULONG originalValue = *(volatile ULONG*)context->GuestMemory.TestOriginalPage;
-    if (shadowValue != 777 || originalValue != 100)
+    const ULONG expectedValue = context->GuestMemory.TestExpectedValue;
+    const ULONG replacementValue = context->GuestMemory.TestReplacementValue;
+    if (shadowValue != replacementValue || originalValue != expectedValue)
     {
         DbgPrint("[SVM][NPT][TEST] FAIL: shadow=%lu expected=777 original=%lu expected=100\n",
             shadowValue, originalValue);
         return STATUS_DATA_ERROR;
     }
     DbgPrint("[SVM][NPT][TEST] PASS: Guest read 999 via GVA 0x%llX; Guest wrote 777 to shadow HPA 0x%llX; original HPA remains 100\n",
+        expectedValue,
         (unsigned long long)context->GuestMemory.TestDataGva,
-        (unsigned long long)context->GuestMemory.TestShadowHostPa.QuadPart);
+        replacementValue,
+        (unsigned long long)context->GuestMemory.TestShadowHostPa.QuadPart,
+        originalValue);
 #endif
 
     context->VmrunPassed = TRUE;
@@ -1746,6 +1818,9 @@ static NTSTATUS DispatchDeviceControl(
         stack->Parameters.DeviceIoControl.IoControlCode;
     ULONG outputLength =
         stack->Parameters.DeviceIoControl.OutputBufferLength;
+    ULONG inputLength =
+        stack->Parameters.DeviceIoControl.InputBufferLength;
+    SVM_PROCESS_VALUE_REQUEST processRequest = {};
 
     NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
     ULONG_PTR information = 0;
@@ -1753,14 +1828,17 @@ static NTSTATUS DispatchDeviceControl(
     if (controlCode != IOCTL_SVM_GET_STATUS &&
         controlCode != IOCTL_SVM_ALLOCATE_VMCB &&
         controlCode != IOCTL_SVM_FREE_VMCB &&
-        controlCode != IOCTL_SVM_RUN_VMRUN)
+        controlCode != IOCTL_SVM_RUN_VMRUN &&
+        controlCode != IOCTL_SVM_RUN_PROCESS_VALUE)
     {
         status = STATUS_INVALID_DEVICE_REQUEST;
         goto Complete;
     }
 
     if (outputLength < sizeof(SVM_STATUS) ||
-        Irp->AssociatedIrp.SystemBuffer == nullptr)
+        Irp->AssociatedIrp.SystemBuffer == nullptr ||
+        (controlCode == IOCTL_SVM_RUN_PROCESS_VALUE &&
+         inputLength < sizeof(SVM_PROCESS_VALUE_REQUEST)))
     {
         status = STATUS_BUFFER_TOO_SMALL;
         goto Complete;
@@ -1771,6 +1849,9 @@ static NTSTATUS DispatchDeviceControl(
         status = STATUS_INVALID_DEVICE_STATE;
         goto Complete;
     }
+
+    if (controlCode == IOCTL_SVM_RUN_PROCESS_VALUE)
+        RtlCopyMemory(&processRequest, Irp->AssociatedIrp.SystemBuffer, sizeof(processRequest));
 
     status = KeWaitForSingleObject(
         &g_VmcbMutex,
@@ -1813,6 +1894,21 @@ static NTSTATUS DispatchDeviceControl(
             status = STATUS_NOT_FOUND;
         }
     }
+    else if (controlCode == IOCTL_SVM_RUN_PROCESS_VALUE)
+    {
+        if (g_ProcessorContextCount == 0 || SVM_SVM_ONLY_MODE)
+            status = STATUS_DEVICE_NOT_READY;
+        else
+        {
+            status = PrepareProcessValueSnapshot(&processRequest, &g_ProcessorContexts[0]);
+            if (NT_SUCCESS(status))
+            {
+                SVM_EVENT("[SVM][IOCTL] Process-value NPT request PID=%lu VA=0x%llX\\n",
+                    processRequest.ProcessId, (unsigned long long)processRequest.Address);
+                status = RunSingleCpuVmrunSmokeTest();
+            }
+        }
+    }
     else if (controlCode == IOCTL_SVM_RUN_VMRUN)
     {
         // The worker has a compile-time fail-closed branch before any SVM MSR access.
@@ -1844,8 +1940,10 @@ static NTSTATUS DispatchDeviceControl(
                 nptContext->GuestMemory.TestShadowPage != nullptr &&
                 nptContext->GuestMemory.TestOriginalPage != nullptr)
             {
-                result->NptTestPassed = 1;
-                result->GuestReadValue = 999;
+                result->NptTestPassed =
+                    (*(volatile ULONG*)nptContext->GuestMemory.TestShadowPage == nptContext->GuestMemory.TestReplacementValue &&
+                     *(volatile ULONG*)nptContext->GuestMemory.TestOriginalPage == nptContext->GuestMemory.TestExpectedValue) ? 1 : 0;
+                result->GuestReadValue = nptContext->GuestMemory.TestExpectedValue;
                 result->ShadowWriteValue =
                     *(volatile ULONG*)nptContext->GuestMemory.TestShadowPage;
                 result->OriginalValue =
