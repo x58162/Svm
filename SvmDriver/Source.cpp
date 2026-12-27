@@ -38,6 +38,13 @@ static SVM_STATUS g_SvmStatus = {};
 
 static KMUTEX g_VmcbMutex;
 
+typedef struct _SVM_PROCESS_RANGE_PAGE
+{
+    PVOID ShadowPage;
+    PHYSICAL_ADDRESS ShadowHostPa;
+    ULONG64 GuestPhysicalAddress;
+} SVM_PROCESS_RANGE_PAGE, *PSVM_PROCESS_RANGE_PAGE;
+
 typedef struct _SVM_PROCESSOR_CONTEXT
 {
     PROCESSOR_NUMBER ProcessorNumber;
@@ -69,6 +76,11 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     ULONG64 TargetProcessAddress;
     PMDL TargetPageMdl;
     PVOID TargetPageSystemVa;
+    PMDL TargetRangeMdl;
+    PVOID TargetRangeSystemVa;
+    ULONG64 TargetRangeBaseVa;
+    ULONG TargetRangePageCount;
+    SVM_PROCESS_RANGE_PAGE TargetRangePages[SVM_PROCESS_RANGE_MAX_PAGES];
     BOOLEAN NptWriteFaultExpected;
     BOOLEAN NptFaultObserved;
     ULONG64 NptFaultInfo1;
@@ -107,6 +119,22 @@ static VOID ReleaseTargetProcessPage(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
         Context->TargetPageMdl = nullptr;
     }
     Context->TargetPageSystemVa = nullptr;
+    if (Context->TargetRangeMdl != nullptr)
+    {
+        MmUnlockPages(Context->TargetRangeMdl);
+        IoFreeMdl(Context->TargetRangeMdl);
+        Context->TargetRangeMdl = nullptr;
+    }
+    for (ULONG page = 0; page < SVM_PROCESS_RANGE_MAX_PAGES; ++page)
+    {
+        if (Context->TargetRangePages[page].ShadowPage != nullptr)
+            MmFreeContiguousMemory(Context->TargetRangePages[page].ShadowPage);
+        RtlZeroMemory(&Context->TargetRangePages[page],
+            sizeof(Context->TargetRangePages[page]));
+    }
+    Context->TargetRangeSystemVa = nullptr;
+    Context->TargetRangeBaseVa = 0;
+    Context->TargetRangePageCount = 0;
     Context->NptWriteFaultExpected = FALSE;
     Context->TargetProcessId = 0;
     Context->TargetProcessAddress = 0;
@@ -1440,6 +1468,166 @@ static NTSTATUS PrepareProcessValueSnapshot(
 #endif
 }
 
+// Lock one bounded process range and map independent shadow pages into the
+// isolated Guest. This prepares translations only; it never executes VMRUN.
+static NTSTATUS PrepareProcessRangeSnapshot(
+    _In_ const SVM_PROCESS_RANGE_REQUEST* Request,
+    _Inout_ PSVM_PROCESSOR_CONTEXT Context
+    )
+{
+#if SVM_SVM_ONLY_MODE
+    UNREFERENCED_PARAMETER(Request);
+    UNREFERENCED_PARAMETER(Context);
+    return STATUS_NOT_SUPPORTED;
+#else
+    if (Request == nullptr || Context == nullptr ||
+        Request->ProcessId == 0 || Request->Length == 0 ||
+        Request->Length > (SVM_PROCESS_RANGE_MAX_PAGES * SVM_GUEST_PAGE_SIZE) ||
+        Request->Address == 0 ||
+        Request->Address > (ULONG64)MmHighestUserAddress ||
+        Request->Length - 1 > ((ULONG64)MmHighestUserAddress - Request->Address) ||
+        Context->TargetRangeMdl != nullptr ||
+        !Context->GuestMemory.Verified || !Context->Npt.Verified ||
+        !Context->NptConnected)
+        return STATUS_INVALID_PARAMETER;
+
+    const ULONG64 offset = Request->Address & (SVM_GUEST_PAGE_SIZE - 1);
+    const ULONG64 baseVa = Request->Address & ~(SVM_GUEST_PAGE_SIZE - 1);
+    const ULONG64 span = offset + Request->Length;
+    const ULONG pageCount = (ULONG)((span + SVM_GUEST_PAGE_SIZE - 1) /
+        SVM_GUEST_PAGE_SIZE);
+    if (pageCount == 0 || pageCount > SVM_PROCESS_RANGE_MAX_PAGES ||
+        baseVa > ((ULONG64)MmHighestUserAddress - (pageCount * SVM_GUEST_PAGE_SIZE - 1)))
+        return STATUS_INVALID_PARAMETER;
+
+    // Do not alias the Guest's fixed code, stack, IDT, or smoke-test pages.
+    const ULONG64 guestReservedStart = SVM_GUEST_CODE_GVA;
+    const ULONG64 guestReservedEnd = SVM_GUEST_CODE_GVA + (4 * SVM_GUEST_PAGE_SIZE);
+    if (baseVa < guestReservedEnd &&
+        (baseVa + (pageCount * SVM_GUEST_PAGE_SIZE)) > guestReservedStart)
+        return STATUS_CONFLICTING_ADDRESSES;
+
+    PEPROCESS process = nullptr;
+    NTSTATUS status = PsLookupProcessByProcessId(
+        (HANDLE)(ULONG_PTR)Request->ProcessId, &process);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    const ULONG mdlLength = pageCount * (ULONG)SVM_GUEST_PAGE_SIZE;
+    PMDL mdl = IoAllocateMdl((PVOID)(ULONG_PTR)baseVa, mdlLength,
+        FALSE, FALSE, nullptr);
+    if (mdl == nullptr)
+    {
+        ObDereferenceObject(process);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    KAPC_STATE apc = {};
+    BOOLEAN attached = FALSE;
+    __try
+    {
+        KeStackAttachProcess((PRKPROCESS)process, &apc);
+        attached = TRUE;
+        MmProbeAndLockPages(mdl, UserMode, IoReadAccess);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        status = GetExceptionCode();
+    }
+    if (attached)
+        KeUnstackDetachProcess(&apc);
+    ObDereferenceObject(process);
+    if (!NT_SUCCESS(status))
+    {
+        IoFreeMdl(mdl);
+        return status;
+    }
+
+    PVOID systemVa = MmGetSystemAddressForMdlSafe(
+        mdl, NormalPagePriority | MdlMappingNoExecute);
+    if (systemVa == nullptr)
+    {
+        MmUnlockPages(mdl);
+        IoFreeMdl(mdl);
+        return STATUS_INSUFFICIENT_RESOURCES;
+    }
+
+    Context->TargetRangeMdl = mdl;
+    Context->TargetRangeSystemVa = systemVa;
+    Context->TargetRangeBaseVa = baseVa;
+    Context->TargetRangePageCount = pageCount;
+
+    for (ULONG i = 0; i < pageCount; ++i)
+    {
+        PVOID shadow = MmAllocateContiguousMemorySpecifyCache(
+            SVM_GUEST_PAGE_SIZE, (PHYSICAL_ADDRESS){{0}},
+            (PHYSICAL_ADDRESS){{MAXLONGLONG}},
+            (PHYSICAL_ADDRESS){{0}}, MmCached);
+        if (shadow == nullptr)
+        {
+            status = STATUS_INSUFFICIENT_RESOURCES;
+            break;
+        }
+
+        PHYSICAL_ADDRESS shadowPa = MmGetPhysicalAddress(shadow);
+        if ((((ULONG_PTR)shadow & (SVM_GUEST_PAGE_SIZE - 1)) != 0) ||
+            (((ULONG64)shadowPa.QuadPart & (SVM_GUEST_PAGE_SIZE - 1)) != 0) ||
+            (((ULONG64)shadowPa.QuadPart & ~SVM_GUEST_ADDRESS_MASK) != 0))
+        {
+            MmFreeContiguousMemory(shadow);
+            status = STATUS_DATATYPE_MISALIGNMENT;
+            break;
+        }
+
+        RtlCopyMemory(shadow,
+            (PUCHAR)systemVa + (i * SVM_GUEST_PAGE_SIZE),
+            SVM_GUEST_PAGE_SIZE);
+
+        ULONG64 guestPa = 0;
+        status = SvmGuestMemoryReserveGpa(&Context->GuestMemory, &guestPa);
+        if (!NT_SUCCESS(status))
+        {
+            MmFreeContiguousMemory(shadow);
+            break;
+        }
+
+        const ULONG64 guestVa = baseVa + (i * SVM_GUEST_PAGE_SIZE);
+        status = SvmGuestMemoryMapPage(
+            &Context->GuestMemory, &Context->Npt, guestVa, guestPa,
+            shadowPa, SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE |
+                SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX);
+        if (!NT_SUCCESS(status))
+        {
+            MmFreeContiguousMemory(shadow);
+            break;
+        }
+
+        Context->TargetRangePages[i].ShadowPage = shadow;
+        Context->TargetRangePages[i].ShadowHostPa = shadowPa;
+        Context->TargetRangePages[i].GuestPhysicalAddress = guestPa;
+        DbgPrint("[SVM][NPT][PROCESS] MAP page=%lu/%lu GVA=0x%llX GPA=0x%llX ShadowHPA=0x%llX\n",
+            i + 1, pageCount, (unsigned long long)guestVa,
+            (unsigned long long)guestPa,
+            (unsigned long long)shadowPa.QuadPart);
+    }
+
+    if (!NT_SUCCESS(status))
+    {
+        // Keep any already-published shadow pages alive until NPT teardown.
+        // The range is marked incomplete and cannot be re-used in this context.
+        DbgPrint("[SVM][NPT][PROCESS] Range mapping failed after %lu/%lu pages: 0x%08X; resources retained until FREE VMCB\n",
+            (ULONG)__popcnt(Context->TargetRangePageCount), pageCount, status);
+        return status;
+    }
+
+    KeMemoryBarrier();
+    DbgPrint("[SVM][NPT][PROCESS] RANGE MAP PASS PID=%lu VA=0x%llX Length=0x%X Pages=%lu; original process pages remain read-only and Guest sees shadow pages only\n",
+        Request->ProcessId, (unsigned long long)Request->Address,
+        Request->Length, pageCount);
+    return STATUS_SUCCESS;
+#endif
+}
+
 // Re-enter the same Guest exactly once after an NPT write fault has been
 // resolved. The VMCB RIP is intentionally left at the faulting instruction;
 // TlbControl=1 forces a fresh translation after the NPT leaf becomes writable.
@@ -2283,6 +2471,7 @@ static NTSTATUS DispatchDeviceControl(
     ULONG inputLength =
         stack->Parameters.DeviceIoControl.InputBufferLength;
     SVM_PROCESS_VALUE_REQUEST processRequest = {};
+    SVM_PROCESS_RANGE_REQUEST processRangeRequest = {};
 
     NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
     ULONG_PTR information = 0;
@@ -2291,7 +2480,8 @@ static NTSTATUS DispatchDeviceControl(
         controlCode != IOCTL_SVM_ALLOCATE_VMCB &&
         controlCode != IOCTL_SVM_FREE_VMCB &&
         controlCode != IOCTL_SVM_RUN_VMRUN &&
-        controlCode != IOCTL_SVM_RUN_PROCESS_VALUE)
+        controlCode != IOCTL_SVM_RUN_PROCESS_VALUE &&
+        controlCode != IOCTL_SVM_MAP_PROCESS_RANGE)
     {
         status = STATUS_INVALID_DEVICE_REQUEST;
         goto Complete;
@@ -2300,7 +2490,9 @@ static NTSTATUS DispatchDeviceControl(
     if (outputLength < sizeof(SVM_STATUS) ||
         Irp->AssociatedIrp.SystemBuffer == nullptr ||
         (controlCode == IOCTL_SVM_RUN_PROCESS_VALUE &&
-         inputLength < sizeof(SVM_PROCESS_VALUE_REQUEST)))
+         inputLength < sizeof(SVM_PROCESS_VALUE_REQUEST)) ||
+        (controlCode == IOCTL_SVM_MAP_PROCESS_RANGE &&
+         inputLength < sizeof(SVM_PROCESS_RANGE_REQUEST)))
     {
         status = STATUS_BUFFER_TOO_SMALL;
         goto Complete;
@@ -2314,6 +2506,8 @@ static NTSTATUS DispatchDeviceControl(
 
     if (controlCode == IOCTL_SVM_RUN_PROCESS_VALUE)
         RtlCopyMemory(&processRequest, Irp->AssociatedIrp.SystemBuffer, sizeof(processRequest));
+    else if (controlCode == IOCTL_SVM_MAP_PROCESS_RANGE)
+        RtlCopyMemory(&processRangeRequest, Irp->AssociatedIrp.SystemBuffer, sizeof(processRangeRequest));
 
     status = KeWaitForSingleObject(
         &g_VmcbMutex,
@@ -2371,6 +2565,20 @@ static NTSTATUS DispatchDeviceControl(
                 SVM_EVENT("[SVM][NPT][PROCESS] VMRUN pipeline returned NTSTATUS=0x%08X\\n", status);
                 ReleaseTargetProcessPage(&g_ProcessorContexts[0]);
             }
+        }
+    }
+    else if (controlCode == IOCTL_SVM_MAP_PROCESS_RANGE)
+    {
+        if (g_ProcessorContextCount == 0 || SVM_SVM_ONLY_MODE)
+            status = STATUS_DEVICE_NOT_READY;
+        else
+        {
+            status = PrepareProcessRangeSnapshot(
+                &processRangeRequest, &g_ProcessorContexts[0]);
+            SVM_EVENT("[SVM][NPT][PROCESS] Range mapping status=0x%08X PID=%lu VA=0x%llX Length=0x%X\\n",
+                status, processRangeRequest.ProcessId,
+                (unsigned long long)processRangeRequest.Address,
+                processRangeRequest.Length);
         }
     }
     else if (controlCode == IOCTL_SVM_RUN_VMRUN)
