@@ -177,8 +177,48 @@ int main(int argc, char** argv)
         }
         else
         {
-            success = SendRequest(
-                hDevice, IOCTL_SVM_RUN_VMRUN, "RUN VMRUN CPU0", status);
+            // The driver is intentionally built fail-closed. Win32 error 50
+            // (ERROR_NOT_SUPPORTED) means the safety gate rejected VMRUN.
+            // Treat that as an expected blocked result, not a test failure.
+            DWORD bytesReturned = 0;
+            ZeroMemory(&status, sizeof(status));
+            const BOOL vmrunOk = DeviceIoControl(
+                hDevice,
+                IOCTL_SVM_RUN_VMRUN,
+                nullptr,
+                0,
+                &status,
+                sizeof(status),
+                &bytesReturned,
+                nullptr);
+
+            if (!vmrunOk)
+            {
+                const DWORD error = GetLastError();
+                if (error == ERROR_NOT_SUPPORTED)
+                {
+                    printf("[BLOCKED][EXPECTED] VMRUN disabled by driver safety gate (Win32 error 50).\\n");
+                    printf("VMRUN Executed     : NO\\n");
+                    printf("VMRUN Passed       : NOT RUN\\n");
+                    // Keep success=true so the normal FREE VMCB cleanup still runs.
+                }
+                else
+                {
+                    printf("[FAIL] RUN VMRUN CPU0. Win32 error: %lu\\n", error);
+                    success = false;
+                }
+            }
+            else if (bytesReturned != sizeof(status))
+            {
+                printf("[FAIL] RUN VMRUN CPU0. Unexpected response size: %lu\\n",
+                    bytesReturned);
+                success = false;
+            }
+            else
+            {
+                printf("[OK] RUN VMRUN CPU0 request completed.\\n");
+                PrintStatus(status);
+            }
         }
     }
     else if (success)
