@@ -387,6 +387,8 @@ int main(int argc, char** argv)
     printf("\n========================================\n");
     if (rangeRunBlocked)
         printf("       RANGE PREPARED; VMRUN BLOCKED\n");
+    else if (requestRangeMap)
+        printf("       RANGE MAPPING PREPARED; GUEST NOT EXECUTED\n");
     else
         printf("%s\n", success ? "       TEST COMPLETED" : "       TEST FAILED");
     printf("========================================\n");
