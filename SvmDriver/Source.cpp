@@ -2116,11 +2116,10 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return STATUS_DATATYPE_MISALIGNMENT;
     }
 
-    // The smoke guest executes only MOV EAX,imm32; VMMCALL. This minimal
-    // payload does not use VMLOAD/VMSAVE-managed FS/GS/TR/LDTR or syscall MSRs.
-    // The VMRUN wrapper clears GIF, saves host VMLOAD-managed state, loads
-    // Guest additional state, executes VMRUN, restores host additional state,
-    // then restores GIF before returning to Windows.
+    // The isolated Guest payload uses integer MOV/CMP/store/VMMCALL/HLT only.
+    // It does not access VMLOAD-managed segment/syscall state, SIMD, or FPU.
+    // The raw wrapper therefore leaves Windows segment state untouched and
+    // brackets only the VMRUN transition with CLGI/STGI.
     context->Vmcb->Control.ExitCode = 0;
     context->Vmcb->Control.ExitInfo1 = 0;
     context->Vmcb->Control.ExitInfo2 = 0;
@@ -2169,7 +2168,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
             ExRaiseStatus(STATUS_DEVICE_NOT_READY);
         }
 
-        SvmVmrunInstructionRaw(vmcbPa, hostStateVmcbPa);
+        SvmVmrunInstructionRaw(vmcbPa);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
