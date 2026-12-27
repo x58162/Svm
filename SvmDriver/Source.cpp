@@ -614,9 +614,38 @@ static NTSTATUS DispatchDeviceControl(
         {
             status = AllocateProcessorContexts(g_SvmStatus.ProcessorCount);
         }
+        else if (g_ProcessorContextCount == g_SvmStatus.ProcessorCount)
+        {
+            // Make allocation idempotent: a repeated request succeeds only
+            // when every processor context is still fully allocated/verified.
+            BOOLEAN allContextsReady = TRUE;
+            for (ULONG i = 0; i < g_ProcessorContextCount; ++i)
+            {
+                const SVM_PROCESSOR_CONTEXT* context = &g_ProcessorContexts[i];
+                if (context->Vmcb == nullptr ||
+                    context->Hsave == nullptr ||
+                    context->Iopm == nullptr ||
+                    context->Msrpm == nullptr ||
+                    !context->VmcbVerified ||
+                    !context->AffinityVerified ||
+                    !context->OriginalEferSaved ||
+                    !context->OriginalVmHsavePaSaved ||
+                    !context->SvmAllowed ||
+                    (((ULONG_PTR)context->Vmcb) & (SVM_VMCB_ALIGNMENT - 1)) != 0 ||
+                    (((ULONG64)context->VmcbPhysicalAddress.QuadPart) & (SVM_VMCB_ALIGNMENT - 1)) != 0 ||
+                    (((ULONG_PTR)context->Hsave) & (SVM_VMCB_ALIGNMENT - 1)) != 0 ||
+                    (((ULONG64)context->HsavePhysicalAddress.QuadPart) & (SVM_VMCB_ALIGNMENT - 1)) != 0)
+                {
+                    allContextsReady = FALSE;
+                    break;
+                }
+            }
+
+            status = allContextsReady ? STATUS_SUCCESS : STATUS_DEVICE_NOT_READY;
+        }
         else
         {
-            status = STATUS_DEVICE_BUSY;
+            status = STATUS_DEVICE_NOT_READY;
         }
     }
     else if (controlCode == IOCTL_SVM_FREE_VMCB)
