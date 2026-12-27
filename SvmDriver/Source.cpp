@@ -1919,11 +1919,12 @@ static NTSTATUS DispatchDeviceControl(
         else
         {
             status = PrepareProcessValueSnapshot(&processRequest, &g_ProcessorContexts[0]);
+            SVM_EVENT("[SVM][NPT][PROCESS] Snapshot preparation status=0x%08X PID=%lu VA=0x%llX\\n",
+                status, processRequest.ProcessId, (unsigned long long)processRequest.Address);
             if (NT_SUCCESS(status))
             {
-                SVM_EVENT("[SVM][IOCTL] Process-value NPT request PID=%lu VA=0x%llX\\n",
-                    processRequest.ProcessId, (unsigned long long)processRequest.Address);
                 status = RunSingleCpuVmrunSmokeTest();
+                SVM_EVENT("[SVM][NPT][PROCESS] VMRUN pipeline returned NTSTATUS=0x%08X\\n", status);
             }
         }
     }
