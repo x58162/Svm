@@ -107,6 +107,17 @@ SvmGuestMemoryMapPage(
     _In_ ULONG64 EntryFlags
     );
 
+NTSTATUS
+SvmGuestMemoryVerifyPageMapping(
+    _In_ const SVM_GUEST_MEMORY_CONTEXT* Context,
+    _In_ const SVM_NPT_CONTEXT* Npt,
+    _In_ ULONG64 GuestVirtualAddress,
+    _In_ ULONG64 ExpectedGuestPhysicalAddress,
+    _In_ PHYSICAL_ADDRESS ExpectedHostPhysicalAddress,
+    _Out_ PULONG64 ResolvedGuestPhysicalAddress,
+    _Out_ PULONG64 ResolvedHostPhysicalAddress
+    );
+
 VOID
 SvmGuestMemoryFree(
     _Inout_ PSVM_GUEST_MEMORY_CONTEXT Context
