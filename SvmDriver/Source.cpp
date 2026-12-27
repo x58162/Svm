@@ -1948,7 +1948,7 @@ static NTSTATUS RunGuestReentryOnce(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
             ExRaiseStatus(STATUS_DEVICE_NOT_READY);
 
         vmrunWrapperEntered = TRUE;
-        SvmVmrunInstructionRaw(vmcbPa, hostCr2);
+        SvmVmrunInstructionRaw(vmcbPa, hostCr2, hostStateVmcbPa);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -2177,7 +2177,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         }
 
         vmrunWrapperEntered = TRUE;
-        SvmVmrunInstructionRaw(vmcbPa, hostCr2);
+        SvmVmrunInstructionRaw(vmcbPa, hostCr2, hostStateVmcbPa);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
