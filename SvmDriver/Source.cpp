@@ -2485,31 +2485,44 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         *(volatile ULONG*)((PUCHAR)context->GuestMemory.TestOriginalPage + pageOffset);
     const ULONG expectedValue = context->GuestMemory.TestExpectedValue;
     const ULONG replacementValue = context->GuestMemory.TestReplacementValue;
-    if (shadowValue != replacementValue || originalSnapshotValue != expectedValue)
+    // Standalone VMRUN uses an isolated fixture: Original=100, Shadow=999.
+    // Process-backed runs snapshot the target value into TestOriginalPage.
+    const ULONG originalExpectedValue =
+        (context->TargetPageMdl != nullptr) ? expectedValue : 100;
+    if (shadowValue != replacementValue ||
+        originalSnapshotValue != originalExpectedValue)
     {
-        DbgPrint("[SVM][NPT][TEST] FAIL: shadow=%lu expected=%lu original-snapshot=%lu expected=%lu\n",
-            shadowValue, replacementValue, originalSnapshotValue, expectedValue);
+        DbgPrint("[SVM][NPT][TEST] FAIL: shadow=%lu expected=%lu original-snapshot=%lu expected-original=%lu\n",
+            shadowValue, replacementValue, originalSnapshotValue, originalExpectedValue);
         return STATUS_DATA_ERROR;
     }
 
-    // The original user page is pinned by an MDL for the entire Guest run.
-    // Compare through its non-executable system mapping, not by re-resolving
-    // a potentially remapped user VA after the process has changed state.
-    if (context->TargetPageSystemVa == nullptr || context->TargetPageMdl == nullptr)
-        return STATUS_INVALID_DEVICE_STATE;
-
-    const ULONG targetValue =
-        *(volatile ULONG*)((PUCHAR)context->TargetPageSystemVa + pageOffset);
-    if (targetValue != expectedValue)
+    if (context->TargetPageMdl != nullptr)
     {
-        DbgPrint("[SVM][NPT][PROCESS] FAIL: pinned original page value=%lu expected=%lu\n",
-            targetValue, expectedValue);
-        return STATUS_DATA_ERROR;
+        // The original user page is pinned by an MDL for the entire Guest run.
+        // Compare through its non-executable system mapping, not by re-resolving
+        // a potentially remapped user VA after the process has changed state.
+        if (context->TargetPageSystemVa == nullptr)
+            return STATUS_INVALID_DEVICE_STATE;
+
+        const ULONG targetValue =
+            *(volatile ULONG*)((PUCHAR)context->TargetPageSystemVa + pageOffset);
+        if (targetValue != expectedValue)
+        {
+            DbgPrint("[SVM][NPT][PROCESS] FAIL: pinned original page value=%lu expected=%lu\n",
+                targetValue, expectedValue);
+            return STATUS_DATA_ERROR;
+        }
+        DbgPrint("[SVM][NPT][PROCESS] Pinned original process page unchanged PID=%lu VA=0x%llX value=%lu PASS\n",
+            context->TargetProcessId,
+            (unsigned long long)context->TargetProcessAddress,
+            targetValue);
     }
-    DbgPrint("[SVM][NPT][PROCESS] Pinned original process page unchanged PID=%lu VA=0x%llX value=%lu PASS\n",
-        context->TargetProcessId,
-        (unsigned long long)context->TargetProcessAddress,
-        targetValue);
+    else
+    {
+        DbgPrint("[SVM][NPT][TEST] Standalone fixture Original=%lu unchanged; Shadow=%lu verified\n",
+            originalSnapshotValue, shadowValue);
+    }
 
     DbgPrint("[SVM][NPT][PROCESS] PASS: Guest VA=0x%llX read=%lu; NPT GPA=0x%llX -> Shadow HPA=0x%llX write=%lu; original snapshot=%lu unchanged\n",
         (unsigned long long)context->GuestMemory.TestDataGva,
