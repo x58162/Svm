@@ -237,6 +237,27 @@ SvmGuestResolveGva(
 }
 
 NTSTATUS
+SvmGuestMemoryReserveGpa(
+    _Inout_ PSVM_GUEST_MEMORY_CONTEXT Context,
+    _Out_ PULONG64 GuestPhysicalAddress
+    )
+{
+    if (Context == nullptr || GuestPhysicalAddress == nullptr ||
+        !Context->Verified || Context->IdentityMap)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    const ULONG64 limit = Context->GuestGpaBase + SVM_GUEST_GPA_STRIDE;
+    if (limit < Context->GuestGpaBase ||
+        Context->NextDynamicGpa > limit - SVM_GUEST_PAGE_SIZE ||
+        (Context->NextDynamicGpa & (SVM_GUEST_PAGE_SIZE - 1)) != 0)
+        return STATUS_INSUFFICIENT_RESOURCES;
+
+    *GuestPhysicalAddress = Context->NextDynamicGpa;
+    Context->NextDynamicGpa += SVM_GUEST_PAGE_SIZE;
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS
 SvmGuestMemoryMapPage(
     _Inout_ PSVM_GUEST_MEMORY_CONTEXT Context,
     _Inout_ PSVM_NPT_CONTEXT Npt,
