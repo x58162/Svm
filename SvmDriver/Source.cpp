@@ -18,7 +18,7 @@
 // Explicit experimental hardware-entry path. Entry is reachable only through
 // the dedicated user-requested VMRUN IOCTL after the consolidated per-CPU,
 // VMCB, Guest paging, NPT, and host-state preflight checks pass.
-#define SVM_ENABLE_EXPERIMENTAL_VMRUN 1
+#define SVM_ENABLE_EXPERIMENTAL_VMRUN 0
 #endif
 
 #ifndef SVM_SVM_ONLY_MODE
