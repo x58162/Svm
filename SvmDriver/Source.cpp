@@ -404,7 +404,10 @@ SvmVmrunPreflight(
 {
     if (Context == nullptr || Context->Vmcb == nullptr ||
         Context->Hsave == nullptr || Context->Iopm == nullptr ||
-        Context->Msrpm == nullptr || Context->Npt.Pml4 == nullptr ||
+        Context->Msrpm == nullptr ||
+#if !SVM_SVM_ONLY_MODE
+        Context->Npt.Pml4 == nullptr ||
+#endif
         Context->GuestMemory.Pml4 == nullptr ||
         Context->GuestMemory.Pdpt == nullptr ||
         Context->GuestMemory.Pd == nullptr ||
@@ -471,16 +474,22 @@ SvmVmrunPreflight(
     const ULONG maxAsid = (ULONG)cpu[1];
     const ULONG64 svmFeatures = (ULONG)cpu[3];
     if (svmRevision == 0 || maxAsid < 2 ||
-        (svmFeatures & (1ULL << 0)) == 0 || // Nested paging
         (svmFeatures & (1ULL << 3)) == 0)   // NRIPS
         return STATUS_NOT_SUPPORTED;
+#if !SVM_SVM_ONLY_MODE
+    if ((svmFeatures & (1ULL << 0)) == 0) // Nested paging required only in phase 2
+        return STATUS_NOT_SUPPORTED;
+#endif
 
     const ULONG contextIndex = (ULONG)(Context - g_ProcessorContexts);
     if (contextIndex >= g_SvmStatus.ProcessorCount)
         return STATUS_INVALID_PARAMETER;
     const SVM_CPU_STATUS* cpuStatus = &g_SvmStatus.Cpu[contextIndex];
-    if (!cpuStatus->SvmSupported || !cpuStatus->NptSupported ||
-        !cpuStatus->NripsSupported || cpuStatus->SvmRevision != svmRevision ||
+    if (!cpuStatus->SvmSupported || !cpuStatus->NripsSupported ||
+#if !SVM_SVM_ONLY_MODE
+        !cpuStatus->NptSupported ||
+#endif
+        cpuStatus->SvmRevision != svmRevision ||
         cpuStatus->MaxAsid != maxAsid)
         return STATUS_NOT_SUPPORTED;
 
@@ -497,8 +506,13 @@ SvmVmrunPreflight(
 
     if (!Context->AffinityVerified || !Context->SvmAllowed ||
         (Context->VmCr & (1ULL << 4)) != 0 || // VM_CR.SVMDIS
-        !Context->VmcbVerified || !Context->NptConnected ||
-        !Context->GuestMemory.Verified || !Context->Npt.Verified)
+        !Context->VmcbVerified ||
+#if SVM_SVM_ONLY_MODE
+        Context->NptConnected ||
+#else
+        !Context->NptConnected || !Context->Npt.Verified ||
+#endif
+        !Context->GuestMemory.Verified)
         return STATUS_INVALID_DEVICE_STATE;
 
     NTSTATUS status = SvmVmcbValidatePreparation(
@@ -507,9 +521,16 @@ SvmVmrunPreflight(
     if (!NT_SUCCESS(status))
         return status;
 
+#if !SVM_SVM_ONLY_MODE
     status = SvmVmcbValidateNptConnection(Context->Vmcb, &Context->Npt);
     if (!NT_SUCCESS(status))
         return status;
+
+#else
+    if ((Context->Vmcb->Control.NestedControl & 1ULL) != 0 ||
+        Context->Vmcb->Control.NestedCr3 != 0)
+        return STATUS_DATA_ERROR;
+#endif
 
     const SVM_VMCB_CONTROL_AREA* control = &Context->Vmcb->Control;
     const ULONG requiredMisc1 = SVM_VMCB_INTERCEPT_INTR_MISC1 |
@@ -517,10 +538,15 @@ SvmVmrunPreflight(
         SVM_VMCB_INTERCEPT_IOIO_MISC1 | SVM_VMCB_INTERCEPT_MSR_MISC1;
     const ULONG requiredMisc2 = SVM_VMCB_INTERCEPT_VMRUN_MISC2 |
         SVM_VMCB_INTERCEPT_VMMCALL_MISC2;
+#if SVM_SVM_ONLY_MODE
+    if ((control->NestedControl & 1ULL) != 0 || control->NestedCr3 != 0 ||
+        control->GuestAsid == 0 || control->GuestAsid >= maxAsid ||
+#else
     if ((control->NestedControl & 1ULL) == 0 ||
         control->NestedCr3 != (ULONG64)Context->Npt.Pml4PhysicalAddress.QuadPart ||
         (control->NestedCr3 & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
         control->GuestAsid == 0 || control->GuestAsid >= maxAsid ||
+#endif
         control->TlbControl != 1 || control->VmcbCleanBits != 0 ||
         control->InterceptExceptions != SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS ||
         (control->InterceptMisc1 & requiredMisc1) != requiredMisc1 ||
@@ -531,6 +557,7 @@ SvmVmrunPreflight(
     if (!NT_SUCCESS(status))
         return status;
 
+#if !SVM_SVM_ONLY_MODE
     // Verify every GPA used by the Guest's CR3 walk, instruction fetch,
     // stack, and IDT resolves to its intended host backing page and rights.
     const ULONG64 tableFlags =
@@ -567,6 +594,13 @@ SvmVmrunPreflight(
     if (!NT_SUCCESS(status))
         return status;
 
+#else
+    // In phase 1, the Guest CR3 and all paging-structure/PTE addresses are
+    // real host physical addresses. No second-stage translation is required.
+    if ((ULONG64)Context->GuestMemory.Pml4HostPa.QuadPart != Context->Vmcb->StateSave.Cr3)
+        return STATUS_DATA_ERROR;
+#endif
+
     // Confirm the Guest code page still contains the exact MOV EAX; VMMCALL
     // sequence and that its execution page is executable through both walks.
     static const UCHAR expectedPayload[] = {
@@ -576,7 +610,11 @@ SvmVmrunPreflight(
             expectedPayload, sizeof(expectedPayload)) != sizeof(expectedPayload))
         return STATUS_DATA_ERROR;
 
-    DbgPrint("[SVM][PREFLIGHT] PASS: CPU/SVM/NPT/NRIPS, CPU affinity, VMCB/HSAVE, intercepts, Guest state, 7 NPT mappings and VMMCALL payload\n");
+#if SVM_SVM_ONLY_MODE
+    DbgPrint("[SVM][PREFLIGHT] PASS: CPU/SVM/NRIPS, identity GPA=HPA Guest paging, CPU affinity, VMCB/HSAVE, intercepts, Guest state and VMMCALL payload; NestedPaging=OFF\\n");
+#else
+    DbgPrint("[SVM][PREFLIGHT] PASS: CPU/SVM/NPT/NRIPS, CPU affinity, VMCB/HSAVE, intercepts, Guest state, 7 NPT mappings and VMMCALL payload\\n");
+#endif
     return STATUS_SUCCESS;
 }
 
@@ -1122,13 +1160,21 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         g_ProcessorContextCount != g_SvmStatus.ProcessorCount)
         return STATUS_DEVICE_NOT_READY;
 
-    if (!g_SvmStatus.Cpu[0].NptSupported ||
-        !g_SvmStatus.Cpu[0].NripsSupported)
+    if (!g_SvmStatus.Cpu[0].NripsSupported)
         return STATUS_NOT_SUPPORTED;
+#if !SVM_SVM_ONLY_MODE
+    if (!g_SvmStatus.Cpu[0].NptSupported)
+        return STATUS_NOT_SUPPORTED;
+#endif
 
     PSVM_PROCESSOR_CONTEXT context = &g_ProcessorContexts[0];
     if (!context->AffinityVerified || !context->SvmAllowed ||
-        !context->VmcbVerified || !context->NptConnected ||
+        !context->VmcbVerified ||
+#if SVM_SVM_ONLY_MODE
+        context->NptConnected ||
+#else
+        !context->NptConnected ||
+#endif
         !context->GuestMemory.Verified || context->Vmcb == nullptr ||
         context->Hsave == nullptr)
         return STATUS_INVALID_DEVICE_STATE;
