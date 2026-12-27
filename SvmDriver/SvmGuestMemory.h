@@ -66,7 +66,8 @@ _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS
 SvmGuestMemoryBuildAndVerify(
     _Out_ PSVM_GUEST_MEMORY_CONTEXT Context,
-    _In_ ULONG64 GuestGpaBase
+    _In_ ULONG64 GuestGpaBase,
+    _In_ BOOLEAN IdentityMap
     );
 
 _IRQL_requires_(PASSIVE_LEVEL)
