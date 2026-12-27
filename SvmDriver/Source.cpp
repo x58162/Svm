@@ -22,6 +22,12 @@
 #define SVM_ENABLE_EXPERIMENTAL_VMRUN 0
 #endif
 
+#ifndef SVM_SVM_ONLY_MODE
+// Phase 1: run the isolated Guest with identity GPA=HPA and NestedPaging=0.
+// Switch to 0 only after the standalone SVM VMRUN/VMMCALL smoke test passes.
+#define SVM_SVM_ONLY_MODE 1
+#endif
+
 #ifndef SVM_ALLOW_VMWARE_NESTED_SVM
 // VMware nested SVM is an explicit experimental opt-in, never a default.
 #define SVM_ALLOW_VMWARE_NESTED_SVM 0
@@ -299,10 +305,18 @@ static NTSTATUS ValidatePreparedGuestState(
     )
 {
     if (Context == nullptr || Context->Vmcb == nullptr ||
-        !Context->GuestMemory.Verified || !Context->Npt.Verified ||
-        !Context->NptConnected ||
+        !Context->GuestMemory.Verified)
+        return STATUS_INVALID_PARAMETER;
+#if SVM_SVM_ONLY_MODE
+    if (Context->NptConnected ||
+        (Context->Vmcb->Control.NestedControl & 1ULL) != 0 ||
+        Context->Vmcb->Control.NestedCr3 != 0)
+        return STATUS_INVALID_DEVICE_STATE;
+#else
+    if (!Context->Npt.Verified || !Context->NptConnected ||
         !NT_SUCCESS(SvmVmcbValidateNptConnection(Context->Vmcb, &Context->Npt)))
         return STATUS_INVALID_PARAMETER;
+#endif
 
     const SVM_VMCB_STATE_SAVE_AREA* state = &Context->Vmcb->StateSave;
     const ULONG64 requiredCr0 = (1ULL << 0) | (1ULL << 1) |
@@ -875,7 +889,12 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
 
         status = SvmGuestMemoryBuildAndVerify(
             &context->GuestMemory,
-            SVM_GUEST_GPA_BASE + ((ULONG64)i * SVM_GUEST_GPA_STRIDE)
+            SVM_GUEST_GPA_BASE + ((ULONG64)i * SVM_GUEST_GPA_STRIDE),
+#if SVM_SVM_ONLY_MODE
+            TRUE
+#else
+            FALSE
+#endif
         );
         if (!NT_SUCCESS(status))
         {
@@ -885,6 +904,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
             return status;
         }
 
+#if !SVM_SVM_ONLY_MODE
         // Build the NPT branch for this Guest GPA region and map every
         // guest page-table/code/stack/IDT page to its actual host backing PA.
         status = SvmNptBuildAndVerify(&context->Npt, context->GuestMemory.GuestCr3);
@@ -993,6 +1013,18 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         SVM_DETAIL("[SVM][NPT] CPU index %lu NestedCr3=0x%llX NPT-enable=ON (software linkage only)\n",
             i, (unsigned long long)context->Vmcb->Control.NestedCr3);
 
+
+#else
+        // SVM-only phase: the Guest page tables contain real host physical
+        // addresses. Do not connect NestedCr3 and leave NestedPaging disabled.
+        context->Vmcb->Control.NestedCr3 = 0;
+        context->Vmcb->Control.NestedControl &= ~1ULL;
+        context->NptConnected = FALSE;
+        SVM_DETAIL("[SVM][MODE] SVM_ONLY: GPA=HPA identity mapping; NestedPaging=OFF\\n");
+#endif
+
+        // Guest page tables use identity-mapped host physical addresses in
+        // SVM_ONLY mode, or synthetic GPAs resolved by NPT in SVM_NPT mode.
         // GuestMemory.GuestCr3 is a synthetic GPA backed by the seven mapped pages
         // above. The isolated test Guest uses this address space; no Host Windows
         // execution state is copied into it and no SVM entry instruction is issued.
