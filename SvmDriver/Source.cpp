@@ -1225,19 +1225,29 @@ static NTSTATUS PrepareProcessValueSnapshot(
         return status;
 
     ULONG observed = 0;
-    SIZE_T copied = 0;
-    status = MmCopyVirtualMemory(
-        targetProcess,
-        (PVOID)(ULONG_PTR)Request->Address,
-        PsGetCurrentProcess(),
-        &observed,
-        sizeof(observed),
-        KernelMode,
-        &copied);
+    KAPC_STATE apcState = {};
+    BOOLEAN attached = FALSE;
+    __try
+    {
+        KeStackAttachProcess((PRKPROCESS)targetProcess, &apcState);
+        attached = TRUE;
+        ProbeForRead(
+            (PVOID)(ULONG_PTR)Request->Address,
+            sizeof(observed),
+            __alignof(ULONG));
+        observed = *(volatile ULONG*)(ULONG_PTR)Request->Address;
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        status = GetExceptionCode();
+    }
+
+    if (attached)
+        KeUnstackDetachProcess(&apcState);
     ObDereferenceObject(targetProcess);
 
-    if (!NT_SUCCESS(status) || copied != sizeof(observed))
-        return NT_SUCCESS(status) ? STATUS_PARTIAL_COPY : status;
+    if (!NT_SUCCESS(status))
+        return status;
     if (observed != Request->ExpectedValue)
     {
         DbgPrint("[SVM][NPT][PROCESS] Stale value at PID=%lu VA=0x%llX observed=%lu expected=%lu\\n",
