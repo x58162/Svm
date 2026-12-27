@@ -33,10 +33,17 @@ SvmVmloadRaw PROC
     ret
 SvmVmloadRaw ENDP
 
-; VOID SvmVmrunInstructionRaw(ULONG64 GuestVmcbPA, ULONG64 HostStateVmcbPA)
-; Save host VMLOAD/VMSAVE-managed state, load Guest state, enter the Guest,
-; then restore the host's additional state before returning to Windows.
-; The current smoke payload does not use SIMD/FPU state.
+; VOID SvmVmrunInstructionRaw(ULONG64 GuestVmcbPA, ULONG64 ReservedHostStateVmcbPA)
+;
+; This wrapper is intentionally limited to the audited leaf-only Guest payload:
+; MOV/CMP/store/VMMCALL/HLT. That payload never reads or writes FS/GS/TR/LDTR,
+; syscall MSRs, SIMD, or FPU state. Therefore do not execute VMLOAD/VMSAVE here:
+; those instructions would replace Windows' live segment/syscall state and
+; create an unsafe exception-dispatch window if Guest entry faults.
+;
+; VMRUN itself uses RAX for the VMCB PA. The processor saves/restores host
+; RIP/RSP/RAX through VM_HSAVE_PA. All Windows nonvolatile GPRs are preserved
+; by this wrapper. No volatile register is used to carry data across VMRUN.
 SvmVmrunInstructionRaw PROC FRAME
     push    rbx
     .pushreg rbx
@@ -56,21 +63,9 @@ SvmVmrunInstructionRaw PROC FRAME
     .pushreg r15
     .endprolog
 
-    mov     r10, rcx            ; Guest VMCB physical address
-    mov     r11, rdx            ; Host additional-state save VMCB physical address
-    db      0Fh, 01h, 0DDh       ; CLGI - block maskable interrupts across transition
-
-    mov     rax, r11
-    db      0Fh, 01h, 0DBh       ; VMSAVE RAX - save host FS/GS/TR/LDTR + syscall state
-
-    mov     rax, r10
-    db      0Fh, 01h, 0DAh       ; VMLOAD RAX - load Guest FS/GS/TR/LDTR + syscall state
-
-    mov     rax, r10
+    mov     rax, rcx
+    db      0Fh, 01h, 0DDh       ; CLGI - defer maskable interrupts during entry
     db      0Fh, 01h, 0D8h       ; VMRUN RAX
-
-    mov     rax, r11
-    db      0Fh, 01h, 0DAh       ; VMLOAD RAX - restore host additional state
     db      0Fh, 01h, 0DCh       ; STGI - restore host interrupt delivery
 
     pop     r15
