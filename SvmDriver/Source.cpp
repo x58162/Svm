@@ -260,6 +260,7 @@ static NTSTATUS CaptureProcessorSvmState(
 }
 
 
+#if !SVM_SVM_ONLY_MODE
 static NTSTATUS
 SvmNptVerifyGuestMapping(
     _In_ const SVM_NPT_CONTEXT* Npt,
@@ -291,6 +292,7 @@ SvmNptVerifyGuestMapping(
     return STATUS_SUCCESS;
 }
 
+#endif // !SVM_SVM_ONLY_MODE
 static BOOLEAN SvmIsCanonicalGuestAddress(_In_ ULONG64 Address)
 {
     const ULONG64 upper = Address >> 48;
