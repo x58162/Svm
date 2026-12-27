@@ -926,6 +926,11 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
                 context->GuestMemory.GuestIdtGpa,
                 context->GuestMemory.IdtHostPa,
                 SVM_NPT_PRESENT | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
+        if (NT_SUCCESS(status))
+            status = SvmNptMapPage(&context->Npt,
+                context->GuestMemory.TestDataGpa,
+                context->GuestMemory.TestShadowHostPa,
+                SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
         if (!NT_SUCCESS(status))
         {
             DbgPrint("[SVM] Guest GPA-to-HPA NPT mapping failed for CPU index %lu: 0x%08X\n",
@@ -961,6 +966,11 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
                 context->GuestMemory.GuestIdtGpa,
                 context->GuestMemory.IdtHostPa,
                 SVM_NPT_PRESENT | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
+        if (NT_SUCCESS(status))
+            status = SvmNptVerifyGuestMapping(&context->Npt,
+                context->GuestMemory.TestDataGpa,
+                context->GuestMemory.TestShadowHostPa,
+                SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
         if (!NT_SUCCESS(status))
         {
             DbgPrint("[SVM] Guest NPT walk verification failed for CPU index %lu: 0x%08X\n",

@@ -46,6 +46,10 @@ SvmGuestMemoryFree(_Inout_ PSVM_GUEST_MEMORY_CONTEXT Context)
 
     PAGED_CODE();
 
+    if (Context->TestShadowPage != nullptr)
+        MmFreeContiguousMemory(Context->TestShadowPage);
+    if (Context->TestOriginalPage != nullptr)
+        MmFreeContiguousMemory(Context->TestOriginalPage);
     if (Context->IdtPage != nullptr)
         MmFreeContiguousMemory(Context->IdtPage);
     if (Context->StackPage != nullptr)
@@ -108,7 +112,7 @@ SvmGuestMemoryBuildAndVerify(
     PAGED_CODE();
     RtlZeroMemory(Context, sizeof(*Context));
 
-    if (GuestGpaBase > (SVM_GUEST_ADDRESS_MASK - (6 * SVM_GUEST_PAGE_SIZE)))
+    if (GuestGpaBase > (SVM_GUEST_ADDRESS_MASK - (7 * SVM_GUEST_PAGE_SIZE)))
         return STATUS_INTEGER_OVERFLOW;
 
     const ULONG64 pml4Gpa = GuestGpaBase;
@@ -118,9 +122,11 @@ SvmGuestMemoryBuildAndVerify(
     ULONG64 codeResolvedGpa = 0;
     ULONG64 stackResolvedGpa = 0;
     ULONG64 idtResolvedGpa = 0;
+    ULONG64 testDataResolvedGpa = 0;
     ULONG64 codeLeaf = 0;
     ULONG64 stackLeaf = 0;
     ULONG64 idtLeaf = 0;
+    ULONG64 testDataLeaf = 0;
 
     NTSTATUS status = SvmGuestAllocatePage(
         (PVOID*)&Context->Pml4, &Context->Pml4HostPa);
@@ -143,12 +149,20 @@ SvmGuestMemoryBuildAndVerify(
     status = SvmGuestAllocatePage(
         &Context->IdtPage, &Context->IdtHostPa);
     if (!NT_SUCCESS(status)) goto Failure;
+    status = SvmGuestAllocatePage(
+        &Context->TestOriginalPage, &Context->TestOriginalHostPa);
+    if (!NT_SUCCESS(status)) goto Failure;
+    status = SvmGuestAllocatePage(
+        &Context->TestShadowPage, &Context->TestShadowHostPa);
+    if (!NT_SUCCESS(status)) goto Failure;
 
     // Synthetic GPA layout: PML4, PDPT, PD, PT, code, stack, IDT.
     // These are guest-physical addresses, not the host PAs returned by MmGetPhysicalAddress.
     Context->GuestCodeGpa = GuestGpaBase + (4 * SVM_GUEST_PAGE_SIZE);
     Context->GuestStackGpa = GuestGpaBase + (5 * SVM_GUEST_PAGE_SIZE);
     Context->GuestIdtGpa = GuestGpaBase + (6 * SVM_GUEST_PAGE_SIZE);
+    Context->TestDataGpa = GuestGpaBase + (7 * SVM_GUEST_PAGE_SIZE);
+    Context->TestDataGva = SVM_GUEST_CODE_GVA + (3 * SVM_GUEST_PAGE_SIZE);
 
     UNREFERENCED_PARAMETER(pml4Gpa);
     Context->Pml4->Entry[0] = pdptGpa | SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_USER;
@@ -164,6 +178,9 @@ SvmGuestMemoryBuildAndVerify(
     Context->Pt->Entry[2] =
         Context->GuestIdtGpa | SVM_GUEST_PTE_PRESENT |
         SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX;
+    Context->Pt->Entry[3] =
+        Context->TestDataGpa | SVM_GUEST_PTE_PRESENT |
+        SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX;
 
     // A deterministic, non-privileged smoke-test payload. VMMCALL is configured
     // to cause a VMEXIT; HLT is a secondary intercepted exit if control reaches it.
@@ -181,25 +198,39 @@ SvmGuestMemoryBuildAndVerify(
     RtlZeroMemory(Context->StackPage, SVM_GUEST_PAGE_SIZE);
     RtlZeroMemory(Context->IdtPage, SVM_GUEST_PAGE_SIZE);
 
+    // Immutable original and separate guest-visible shadow page.
+    const ULONG originalValue = 100;
+    const ULONG shadowValue = 999;
+    RtlCopyMemory(Context->TestOriginalPage, &originalValue, sizeof(originalValue));
+    RtlCopyMemory(Context->TestShadowPage, Context->TestOriginalPage, SVM_GUEST_PAGE_SIZE);
+    RtlCopyMemory(Context->TestShadowPage, &shadowValue, sizeof(shadowValue));
+
     Context->GuestCr3 = pml4Gpa;
     Context->GuestCodeGva = SVM_GUEST_CODE_GVA;
     Context->GuestStackGva = SVM_GUEST_STACK_GVA + SVM_GUEST_PAGE_SIZE - sizeof(ULONG64);
     Context->GuestIdtGva = SVM_GUEST_IDT_GVA;
 
-    if (!Context->GuestPayloadVerified ||
+    if (*(volatile ULONG*)Context->TestOriginalPage != 100 ||
+        *(volatile ULONG*)Context->TestShadowPage != 999 ||
+        !Context->GuestPayloadVerified ||
         !SvmGuestResolveGva(Context, Context->GuestCodeGva,
             &codeResolvedGpa, &codeLeaf) ||
         !SvmGuestResolveGva(Context, Context->GuestStackGva,
             &stackResolvedGpa, &stackLeaf) ||
         !SvmGuestResolveGva(Context, Context->GuestIdtGva,
             &idtResolvedGpa, &idtLeaf) ||
+        !SvmGuestResolveGva(Context, Context->TestDataGva,
+            &testDataResolvedGpa, &testDataLeaf) ||
         (codeResolvedGpa & SVM_GUEST_ADDRESS_MASK) != Context->GuestCodeGpa ||
         (stackResolvedGpa & SVM_GUEST_ADDRESS_MASK) != Context->GuestStackGpa ||
         (idtResolvedGpa & SVM_GUEST_ADDRESS_MASK) != Context->GuestIdtGpa ||
+        (testDataResolvedGpa & SVM_GUEST_ADDRESS_MASK) != Context->TestDataGpa ||
         (codeLeaf & (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX)) != 0 ||
         (stackLeaf & (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX)) !=
             (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX) ||
-        (idtLeaf & (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX)) != SVM_GUEST_PTE_NX)
+        (idtLeaf & (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX)) != SVM_GUEST_PTE_NX ||
+        (testDataLeaf & (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX)) !=
+            (SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_NX))
     {
         status = STATUS_DATA_ERROR;
         goto Failure;
@@ -227,7 +258,14 @@ SvmGuestMemoryBuildAndVerify(
     SVM_DETAIL("[SVM][GUESTMEM] IDT GVA=0x%llX -> GPA=0x%llX (RO+NX) PASS\n",
         (unsigned long long)Context->GuestIdtGva,
         (unsigned long long)idtResolvedGpa);
-    SVM_DETAIL("[SVM][GUESTMEM] GPA values are synthetic; seven pages are connected through NPT before the opt-in VMRUN smoke test.\n");
+    SVM_DETAIL("[SVM][SHADOW] Original PA=0x%llX value=%lu; shadow PA=0x%llX value=%lu; guest GVA=0x%llX GPA=0x%llX (RW+NX)\n",
+        (unsigned long long)Context->TestOriginalHostPa.QuadPart,
+        *(volatile ULONG*)Context->TestOriginalPage,
+        (unsigned long long)Context->TestShadowHostPa.QuadPart,
+        *(volatile ULONG*)Context->TestShadowPage,
+        (unsigned long long)Context->TestDataGva,
+        (unsigned long long)Context->TestDataGpa);
+    SVM_DETAIL("[SVM][GUESTMEM] GPA values are synthetic; eight Guest GPA pages are mapped through NPT. The original test page is host-only and remains separate from the guest-visible shadow page.\n");
     return STATUS_SUCCESS;
 
 Failure:

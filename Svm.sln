@@ -28,6 +28,10 @@ Global
 		Release|x86 = Release|x86
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{D13F46D8-69B8-49C2-91E4-ED1B7B1F0A13}.Debug|x64.ActiveCfg = Debug|x64
+		{D13F46D8-69B8-49C2-91E4-ED1B7B1F0A13}.Debug|x64.Build.0 = Debug|x64
+		{D13F46D8-69B8-49C2-91E4-ED1B7B1F0A13}.Release|x64.ActiveCfg = Release|x64
+		{D13F46D8-69B8-49C2-91E4-ED1B7B1F0A13}.Release|x64.Build.0 = Release|x64
 		{98460214-1CCF-4D66-9EBE-E4BA53ED659E}.Debug|ARM.ActiveCfg = Debug|ARM
 		{98460214-1CCF-4D66-9EBE-E4BA53ED659E}.Debug|ARM.Build.0 = Debug|ARM
 		{98460214-1CCF-4D66-9EBE-E4BA53ED659E}.Debug|ARM.Deploy.0 = Debug|ARM
