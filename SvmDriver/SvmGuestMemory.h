@@ -58,6 +58,8 @@ typedef struct _SVM_GUEST_MEMORY_CONTEXT
     ULONG64 GuestIdtGpa;
     ULONG64 TestDataGva;
     ULONG64 TestDataGpa;
+    ULONG TestExpectedValue;
+    ULONG TestReplacementValue;
     BOOLEAN GuestPayloadVerified;
     BOOLEAN Verified;
 } SVM_GUEST_MEMORY_CONTEXT, *PSVM_GUEST_MEMORY_CONTEXT;
