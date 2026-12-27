@@ -247,6 +247,26 @@ SvmGuestMemoryBuildAndVerify(
         goto Failure;
     }
 
+    if (IdentityMap)
+    {
+        const ULONG64 addressMask = SVM_GUEST_ADDRESS_MASK;
+        const BOOLEAN identityEntriesValid =
+            Context->GuestCr3 == (ULONG64)Context->Pml4HostPa.QuadPart &&
+            (Context->Pml4->Entry[0] & addressMask) == (ULONG64)Context->PdptHostPa.QuadPart &&
+            (Context->Pdpt->Entry[0] & addressMask) == (ULONG64)Context->PdHostPa.QuadPart &&
+            (Context->Pd->Entry[2] & addressMask) == (ULONG64)Context->PtHostPa.QuadPart &&
+            (Context->Pt->Entry[0] & addressMask) == (ULONG64)Context->CodeHostPa.QuadPart &&
+            (Context->Pt->Entry[1] & addressMask) == (ULONG64)Context->StackHostPa.QuadPart &&
+            (Context->Pt->Entry[2] & addressMask) == (ULONG64)Context->IdtHostPa.QuadPart &&
+            (Context->Pt->Entry[3] & addressMask) == (ULONG64)Context->TestShadowHostPa.QuadPart;
+        if (!identityEntriesValid)
+        {
+            status = STATUS_DATA_ERROR;
+            goto Failure;
+        }
+        SVM_DETAIL("[SVM][GUESTMEM] SVM_ONLY identity walk verified: CR3/PML4->PDPT->PD->PT and Code/Stack/IDT/Shadow PTEs all GPA=HPA\\n");
+    }
+
     Context->Verified = TRUE;
     SVM_DETAIL("[SVM][GUESTMEM] Four-level Guest page-table model PASS (mode=%s)\\n", IdentityMap ? "SVM_ONLY identity GPA=HPA" : "NPT synthetic GPA");
     SVM_DETAIL("[SVM][GUESTMEM] Guest smoke payload staged: MOV EAX,0x%08X; VMMCALL; HLT; JMP $ (%u bytes) PASS; not executed\n",
