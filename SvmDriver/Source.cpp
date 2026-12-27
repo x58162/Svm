@@ -1617,7 +1617,7 @@ static NTSTATUS PrepareProcessRangeSnapshot(
         Context->TargetRangePages[i].ShadowHostPa = shadowPa;
         Context->TargetRangePages[i].GuestPhysicalAddress = guestPa;
         ++Context->TargetRangeMappedPageCount;
-        DbgPrint("[SVM][NPT][PROCESS] MAP page=%lu/%lu GVA=0x%llX GPA=0x%llX ShadowHPA=0x%llX\n",
+        SVM_EVENT("[SVM][NPT][PROCESS] MAP page=%lu/%lu GVA=0x%llX GPA=0x%llX ShadowHPA=0x%llX\n",
             i + 1, pageCount, (unsigned long long)guestVa,
             (unsigned long long)guestPa,
             (unsigned long long)shadowPa.QuadPart);
@@ -1627,13 +1627,13 @@ static NTSTATUS PrepareProcessRangeSnapshot(
     {
         // Keep any already-published shadow pages alive until NPT teardown.
         // The range is marked incomplete and cannot be re-used in this context.
-        DbgPrint("[SVM][NPT][PROCESS] Range mapping failed after %lu/%lu pages: 0x%08X; resources retained until FREE VMCB\n",
+        SVM_EVENT("[SVM][NPT][PROCESS] Range mapping failed after %lu/%lu pages: 0x%08X; resources retained until FREE VMCB\n",
             Context->TargetRangeMappedPageCount, pageCount, status);
         return status;
     }
 
     KeMemoryBarrier();
-    DbgPrint("[SVM][NPT][PROCESS] RANGE MAP PASS PID=%lu VA=0x%llX Length=0x%X Pages=%lu; original process pages remain read-only and Guest sees shadow pages only\n",
+    SVM_EVENT("[SVM][NPT][PROCESS] RANGE MAP PASS PID=%lu VA=0x%llX Length=0x%X Pages=%lu; original process pages remain read-only and Guest sees shadow pages only\n",
         Request->ProcessId, (unsigned long long)Request->Address,
         Request->Length, pageCount);
     return STATUS_SUCCESS;
