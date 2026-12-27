@@ -9,7 +9,7 @@ Features:
 Build: Open MemoryLab.vcxproj in Visual Studio 2019/2022 and build x64.
 Use only on a process you own or are authorized to debug.
 
-Scope: This milestone is a user-mode scanner using Toolhelp32, VirtualQueryEx, ReadProcessMemory and WriteProcessMemory. It does NOT yet use SvmDriver, execute VMRUN, or implement NPT read/write-view virtualization. It does not claim to make the target see 999 while a separate reader sees 10.
+Scope: The process scanner still uses Toolhelp32, VirtualQueryEx, ReadProcessMemory and WriteProcessMemory. The separate NPT test button uses SvmDriver to run the isolated Guest test; it does not yet virtualize arbitrary target-process memory or make a selected process see a shadow value.
 
 
 NPT driver integration:
