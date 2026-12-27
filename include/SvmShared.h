@@ -28,6 +28,21 @@
 #define IOCTL_SVM_RUN_VMRUN \
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x803, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 
+#define IOCTL_SVM_RUN_PROCESS_VALUE \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x804, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+
+// Test one aligned 32-bit value from a caller-selected process address.
+// The driver snapshots it into a private original/shadow page pair; Guest
+// writes only to the shadow page and never writes back to the target process.
+typedef struct _SVM_PROCESS_VALUE_REQUEST
+{
+    ULONG ProcessId;
+    ULONG Reserved;
+    ULONG64 Address;
+    ULONG ExpectedValue;
+    ULONG ReplacementValue;
+} SVM_PROCESS_VALUE_REQUEST, *PSVM_PROCESS_VALUE_REQUEST;
+
 #define SVM_VMCB_SIZE       0x1000
 #define SVM_VMCB_ALIGNMENT  0x1000
 
