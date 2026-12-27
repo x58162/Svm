@@ -1392,11 +1392,19 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
         return integrityStatus;
     }
 
+#if SVM_SVM_ONLY_MODE
     SVM_TRACE(
         "[SVM] Processor contexts prepared: %lu/%lu; resource ranges unique; SVM_ONLY identity paging prepared; VMRUN deferred (explicit IOCTL only)\n",
         g_ProcessorContextCount,
         processorCount
     );
+#else
+    SVM_TRACE(
+        "[SVM] Processor contexts prepared: %lu/%lu; resource ranges unique; SVM_NPT guest paging prepared; VMRUN deferred (explicit IOCTL only)\n",
+        g_ProcessorContextCount,
+        processorCount
+    );
+#endif
     return STATUS_SUCCESS;
 }
 
