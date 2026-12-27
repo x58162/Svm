@@ -1778,21 +1778,42 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
             return STATUS_DATA_ERROR;
         }
 
+        // First-stage NPF handling: emulate the faulting 32-bit store in the
+        // private Shadow page from Host context. The Guest has exited and is
+        // NOT resumed in this stage; the original process page remains pinned
+        // and untouched. A later stage will add a bounded Guest re-entry path.
+        *(volatile ULONG*)((PUCHAR)context->GuestMemory.TestShadowPage +
+            context->LastNptValueOffset) = context->GuestMemory.TestReplacementValue;
+        KeMemoryBarrier();
+
+        const ULONG shadowAfterHandler = *(volatile ULONG*)(
+            (PUCHAR)context->GuestMemory.TestShadowPage + context->LastNptValueOffset);
+        const ULONG originalAfterHandler = *(volatile ULONG*)(
+            (PUCHAR)context->TargetPageSystemVa + context->LastNptValueOffset);
+        if (shadowAfterHandler != context->GuestMemory.TestReplacementValue ||
+            originalAfterHandler != context->GuestMemory.TestExpectedValue)
+        {
+            DbgPrint("[SVM][NPF][HANDLER][FAIL] Shadow=%lu expected=%lu Original=%lu expected=%lu\\n",
+                shadowAfterHandler, context->GuestMemory.TestReplacementValue,
+                originalAfterHandler, context->GuestMemory.TestExpectedValue);
+            return STATUS_DATA_ERROR;
+        }
+
         context->NptFaultObserved = TRUE;
         context->NptFaultInfo1 = exitInfo1;
         context->NptFaultGpa = exitGpa;
         context->NptFaultGuestRip = guestRip;
-        context->LastNptShadowValue = shadowAfterFault;
-        context->LastNptOriginalValue = pinnedOriginal;
+        context->LastNptShadowValue = shadowAfterHandler;
+        context->LastNptOriginalValue = originalAfterHandler;
         context->VmrunPassed = TRUE;
 
-        SVM_EVENT("[SVM][NPF] PASS CPU G%u:N%u ExitCode=0x%llX Info1=0x%llX Write=YES GPA=0x%llX GuestRIP=0x%llX; ShadowAfterFault=%lu OriginalAtVA=%lu unchanged; Host MSR restore PASS\\n",
+        SVM_EVENT("[SVM][NPF] PASS CPU G%u:N%u ExitCode=0x%llX Info1=0x%llX Write=YES GPA=0x%llX GuestRIP=0x%llX; HostEmulatedShadowWrite=%lu OriginalAtVA=%lu unchanged; GuestResume=NOT_YET; Host MSR restore PASS\\n",
             context->ProcessorNumber.Group, context->ProcessorNumber.Number,
             (unsigned long long)context->Vmcb->Control.ExitCode,
             (unsigned long long)exitInfo1,
             (unsigned long long)exitGpa,
             (unsigned long long)guestRip,
-            shadowAfterFault, pinnedOriginal);
+            shadowAfterHandler, originalAfterHandler);
         return STATUS_SUCCESS;
     }
 #endif
