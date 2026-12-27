@@ -90,6 +90,16 @@ static VOID ReleaseTargetProcessPage(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
 {
     if (Context == nullptr)
         return;
+    if (Context->NptWriteFaultExpected && Context->Npt.Verified)
+    {
+        NTSTATUS permissionStatus = SvmNptSetPageWrite(
+            &Context->Npt,
+            Context->GuestMemory.TestDataGpa & SVM_NPT_ADDRESS_MASK,
+            TRUE);
+        if (!NT_SUCCESS(permissionStatus))
+            DbgPrint("[SVM][NPF] Failed to restore NPT write permission during cleanup: 0x%08X\\n",
+                permissionStatus);
+    }
     if (Context->TargetPageMdl != nullptr)
     {
         MmUnlockPages(Context->TargetPageMdl);
@@ -1397,6 +1407,7 @@ static NTSTATUS PrepareProcessValueSnapshot(
 
     // Deny writes at the NPT leaf. Guest reads remain permitted; its first
     // store to this GPA must cause a hardware Nested Page Fault (VMEXIT 0x400).
+    Context->NptWriteFaultExpected = TRUE;
     status = SvmNptSetPageWrite(
         &Context->Npt,
         Context->GuestMemory.TestDataGpa & SVM_NPT_ADDRESS_MASK,
@@ -1406,7 +1417,6 @@ static NTSTATUS PrepareProcessValueSnapshot(
         ReleaseTargetProcessPage(Context);
         return status;
     }
-    Context->NptWriteFaultExpected = TRUE;
     Context->NptFaultObserved = FALSE;
     DbgPrint("[SVM][NPF] Armed read-only NPT leaf GPA=0x%llX; Guest read allowed, Guest write must VMEXIT\n",
         (unsigned long long)(Context->GuestMemory.TestDataGpa & SVM_NPT_ADDRESS_MASK));
