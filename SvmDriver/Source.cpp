@@ -1246,6 +1246,11 @@ static NTSTATUS PrepareProcessValueSnapshot(
         return STATUS_REVISION_MISMATCH;
     }
 
+    // Reset the one-shot guard so each explicit process-value request can run
+    // once against a fresh snapshot on the already-prepared VMCB.
+    Context->VmrunExecuted = FALSE;
+    Context->VmrunPassed = FALSE;
+
     // The target process is only read. The guest-visible leaf continues to
     // map TestShadowHostPa; the original snapshot remains host-only.
     RtlZeroMemory(Context->GuestMemory.TestOriginalPage, SVM_GUEST_PAGE_SIZE);
