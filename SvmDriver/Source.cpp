@@ -435,7 +435,7 @@ SvmVmrunPreflight(
 
     // Hypervisor presence is not itself proof that nested SVM is available.
     // Permit only an explicit VMware experimental build, and still require
-    // the guest's architectural SVM/NPT/NRIPS checks below. This opt-in does
+    // the guest's architectural SVM/NRIPS checks (plus NPT in phase 2). This opt-in does
     // NOT guarantee VMRUN safety; a nested-entry failure can still hang a VM.
     __cpuid(cpu, 1);
     if (((ULONG)cpu[2] & (1u << 31)) != 0)
@@ -1088,9 +1088,9 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
 
         // Guest page tables use identity-mapped host physical addresses in
         // SVM_ONLY mode, or synthetic GPAs resolved by NPT in SVM_NPT mode.
-        // GuestMemory.GuestCr3 is a synthetic GPA backed by the seven mapped pages
-        // above. The isolated test Guest uses this address space; no Host Windows
-        // execution state is copied into it and no SVM entry instruction is issued.
+        // SVM_ONLY uses the actual PML4 host PA as Guest CR3; SVM_NPT uses
+        // the synthetic GPA region mapped by the NPT branch above. In either
+        // mode, this is an isolated test address space, not copied Windows state.
         // GDT/TSS/IDT and the deterministic exit payload are validated below.
         status = SvmVmcbPrepareGuestStateTemplate(
             context->Vmcb,
@@ -1161,7 +1161,7 @@ static NTSTATUS AllocateProcessorContexts(ULONG processorCount)
     }
 
     SVM_TRACE(
-        "[SVM] Processor contexts prepared: %lu/%lu; resource ranges unique; NPT roots linked; VMRUN deferred (explicit IOCTL only)\n",
+        "[SVM] Processor contexts prepared: %lu/%lu; resource ranges unique; SVM_ONLY identity paging prepared; VMRUN deferred (explicit IOCTL only)\n",
         g_ProcessorContextCount,
         processorCount
     );
@@ -1238,7 +1238,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 
     // Run the consolidated, read-only preflight on the exact pinned CPU.
     // No SVM MSR is changed and no SVM instruction is issued unless every
-    // software/CPUID/NPT/Guest-state condition passes.
+    // software/CPUID/current-mode translation/Guest-state condition passes.
     status = SvmVmrunPreflight(context);
     if (!NT_SUCCESS(status))
     {
