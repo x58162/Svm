@@ -1321,6 +1321,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return STATUS_DEVICE_BUSY;
 
     NTSTATUS status = ValidatePreparedGuestState(context);
+    DbgPrint("[SVM][VMRUN][STAGE] ValidatePreparedGuestState=0x%08X\\n", status);
     if (NT_SUCCESS(status))
     {
         status = SvmVmcbValidatePreparation(
@@ -1328,6 +1329,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
             context->VmcbPhysicalAddress,
             context->Hsave,
             context->HsavePhysicalAddress);
+        DbgPrint("[SVM][VMRUN][STAGE] SvmVmcbValidatePreparation=0x%08X\\n", status);
     }
     if (!NT_SUCCESS(status))
     {
@@ -1436,7 +1438,12 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         __writemsr(0xC0010117, hsavePa);
         hsaveWritten = TRUE;
         if (__readmsr(0xC0010117) != hsavePa)
+        {
+            DbgPrint("[SVM][VMRUN][FAIL] VM_HSAVE_PA readback mismatch expected=0x%llX actual=0x%llX\\n",
+                (unsigned long long)hsavePa,
+                (unsigned long long)__readmsr(0xC0010117));
             ExRaiseStatus(STATUS_DATA_ERROR);
+        }
 
         __writemsr(0xC0000080, originalEfer | (1ULL << 12));
         eferWritten = TRUE;
