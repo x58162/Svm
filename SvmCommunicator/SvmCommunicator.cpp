@@ -110,14 +110,8 @@ static bool SendRequest(
     return true;
 }
 
-int main(int argc, char** argv)
+int main()
 {
-    const bool requestVmrun = (argc == 2 && std::strcmp(argv[1], "--vmrun") == 0);
-    if (argc > 2 || (argc == 2 && !requestVmrun))
-    {
-        printf("Usage: SvmCommunicator.exe [--vmrun]\n");
-        return 2;
-    }
 
     printf("========================================\n");
     printf("       AMD SVM COMMUNICATOR\n");
@@ -158,7 +152,8 @@ int main(int argc, char** argv)
             hDevice, IOCTL_SVM_GET_STATUS, "VERIFY VMCB", status);
     }
 
-    if (success && requestVmrun)
+    bool vmrunRequestFailed = false;
+    if (success)
     {
         printf("\n[WARNING] This explicitly requests a hardware VMRUN on CPU 0.\n");
         printf("Type RUN VMRUN CPU0 to continue: ");
@@ -166,30 +161,38 @@ int main(int argc, char** argv)
         std::cin.getline(confirmation, sizeof(confirmation));
         if (std::strcmp(confirmation, "RUN VMRUN CPU0") != 0)
         {
-            printf("[SKIP] VMRUN confirmation not received.\n");
+            printf("[SKIP] VMRUN confirmation not received; no VMRUN was requested.\n");
         }
-        else
+        else if (!SendRequest(
+            hDevice, IOCTL_SVM_RUN_VMRUN, "RUN VMRUN CPU0", status))
         {
-            success = SendRequest(
-                hDevice, IOCTL_SVM_RUN_VMRUN, "RUN VMRUN CPU0", status);
+            vmrunRequestFailed = true;
+            printf("\n[DIAGNOSTIC] Querying driver status after the VMRUN request failed...\n");
+            SVM_STATUS afterFailure = {};
+            SendRequest(
+                hDevice, IOCTL_SVM_GET_STATUS,
+                "STATUS AFTER VMRUN FAILURE", afterFailure);
         }
     }
-    else if (success)
-    {
-        printf("[SKIP] VMRUN not requested. Use --vmrun to opt in.\n");
-    }
 
-    if (success)
+    // The driver returns from the IOCTL only after its host-side cleanup path.
+    // Release the prepared buffers even when the guest exited unexpectedly.
+    if (success || vmrunRequestFailed)
     {
-        success = SendRequest(
+        const bool freeOk = SendRequest(
             hDevice, IOCTL_SVM_FREE_VMCB, "FREE VMCB", status);
+        success = success && freeOk;
     }
 
-    if (success)
+    if (success || vmrunRequestFailed)
     {
-        success = SendRequest(
+        const bool finalOk = SendRequest(
             hDevice, IOCTL_SVM_GET_STATUS, "FINAL STATUS", status);
+        success = success && finalOk;
     }
+
+    if (vmrunRequestFailed)
+        success = false;
 
     CloseHandle(hDevice);
 
