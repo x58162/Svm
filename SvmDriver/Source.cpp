@@ -2085,14 +2085,18 @@ static NTSTATUS DispatchDeviceControl(
                 nptContext->GuestMemory.TestShadowPage != nullptr &&
                 nptContext->GuestMemory.TestOriginalPage != nullptr)
             {
+                const ULONG64 valueOffset =
+                    nptContext->TargetProcessAddress & (SVM_GUEST_PAGE_SIZE - 1);
+                const ULONG shadowValue = *(volatile ULONG*)(
+                    (PUCHAR)nptContext->GuestMemory.TestShadowPage + valueOffset);
+                const ULONG originalValue = *(volatile ULONG*)(
+                    (PUCHAR)nptContext->GuestMemory.TestOriginalPage + valueOffset);
                 result->NptTestPassed =
-                    (*(volatile ULONG*)nptContext->GuestMemory.TestShadowPage == nptContext->GuestMemory.TestReplacementValue &&
-                     *(volatile ULONG*)nptContext->GuestMemory.TestOriginalPage == nptContext->GuestMemory.TestExpectedValue) ? 1 : 0;
+                    (shadowValue == nptContext->GuestMemory.TestReplacementValue &&
+                     originalValue == nptContext->GuestMemory.TestExpectedValue) ? 1 : 0;
                 result->GuestReadValue = nptContext->GuestMemory.TestExpectedValue;
-                result->ShadowWriteValue =
-                    *(volatile ULONG*)nptContext->GuestMemory.TestShadowPage;
-                result->OriginalValue =
-                    *(volatile ULONG*)nptContext->GuestMemory.TestOriginalPage;
+                result->ShadowWriteValue = shadowValue;
+                result->OriginalValue = originalValue;
             }
         }
 #endif
