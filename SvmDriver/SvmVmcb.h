@@ -331,7 +331,8 @@ extern "C" VOID SvmVmsaveRaw(_In_ ULONG64 VmcbPhysicalAddress);
 extern "C" VOID SvmVmloadRaw(_In_ ULONG64 VmcbPhysicalAddress);
 extern "C" VOID SvmVmrunInstructionRaw(
     _In_ ULONG64 VmcbPhysicalAddress,
-    _In_ ULONG64 HostCr2
+    _In_ ULONG64 HostCr2,
+    _In_ ULONG64 HostStateVmcbPhysicalAddress
     );
 extern "C" VOID SvmStgiRaw(VOID);
 #endif
