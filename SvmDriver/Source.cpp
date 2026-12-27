@@ -751,13 +751,13 @@ SvmVmrunPreflight(
             PSVM_GUEST_TABLE_ALLOCATION tableNode =
                 CONTAINING_RECORD(link, SVM_GUEST_TABLE_ALLOCATION, Link);
             ULONG64 tableHpa = 0;
-            ULONG64 tableFlags = 0;
+            ULONG64 resolvedTableFlags = 0;
             status = SvmNptResolveGpa(&Context->Npt,
-                tableNode->GuestPhysicalAddress, &tableHpa, &tableFlags);
+                tableNode->GuestPhysicalAddress, &tableHpa, &resolvedTableFlags);
             if (!NT_SUCCESS(status) ||
                 (tableHpa & SVM_NPT_ADDRESS_MASK) !=
                     ((ULONG64)tableNode->HostPhysicalAddress.QuadPart & SVM_NPT_ADDRESS_MASK) ||
-                (tableFlags & (SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER)) !=
+                (resolvedTableFlags & (SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER)) !=
                     (SVM_NPT_PRESENT | SVM_NPT_WRITE | SVM_NPT_USER))
                 return NT_SUCCESS(status) ? STATUS_DATA_ERROR : status;
         }
