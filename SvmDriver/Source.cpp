@@ -620,11 +620,17 @@ SvmVmrunPreflight(
             expectedPayload, sizeof(expectedPayload)) != sizeof(expectedPayload))
         return STATUS_DATA_ERROR;
 #else
-    static const UCHAR expectedNptTail[] = {
+    UCHAR expectedNptTail[] = {
         0x8B, 0x08, 0x81, 0xF9, 0xE7, 0x03, 0, 0, 0x75, 0x0F,
         0xC7, 0x00, 0x09, 0x03, 0, 0, 0xB8, 0x53, 0x56, 0x4D, 0x31,
         0x0F, 0x01, 0xD9, 0xF4, 0xB8, 0, 0, 0, 0, 0x0F, 0x01, 0xD9, 0xF4
     };
+    // The process-value IOCTL patches CMP [tail+4] and MOV [tail+12].
+    // Validate against the active request values, not the default 999/777.
+    RtlCopyMemory(expectedNptTail + 4,
+        &Context->GuestMemory.TestExpectedValue, sizeof(ULONG));
+    RtlCopyMemory(expectedNptTail + 12,
+        &Context->GuestMemory.TestReplacementValue, sizeof(ULONG));
     ULONG64 payloadTargetGva = 0;
     RtlCopyMemory(&payloadTargetGva,
         static_cast<const UCHAR*>(Context->GuestMemory.CodePage) + 2,
