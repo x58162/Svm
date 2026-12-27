@@ -2640,7 +2640,7 @@ static NTSTATUS DispatchDeviceControl(
         {
             status = PrepareProcessRangeSnapshot(
                 &processRangeRequest, &g_ProcessorContexts[0]);
-            SVM_EVENT("[SVM][NPT][PROCESS] Range mapping status=0x%08X PID=%lu VA=0x%llX Length=0x%X\\n",
+            SVM_EVENT("[SVM][NPT][PROCESS] Range mapping status=0x%08X PID=%lu VA=0x%llX Length=0x%X\n",
                 status, processRangeRequest.ProcessId,
                 (unsigned long long)processRangeRequest.Address,
                 processRangeRequest.Length);
