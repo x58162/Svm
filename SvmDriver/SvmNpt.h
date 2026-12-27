@@ -55,6 +55,13 @@ SvmNptMapPage(
 
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS
+SvmNptSetPageWrite(
+    _Inout_ PSVM_NPT_CONTEXT Context,
+    _In_ ULONG64 GuestPhysicalAddress,
+    _In_ BOOLEAN EnableWrite
+    );
+
+NTSTATUS
 SvmNptResolveGpa(
     _In_ const SVM_NPT_CONTEXT* Context,
     _In_ ULONG64 GuestPhysicalAddress,
