@@ -1733,18 +1733,23 @@ static NTSTATUS PrepareProcessRangeSnapshot(
             &resolvedGpa, &resolvedHpa);
         if (!NT_SUCCESS(status))
         {
-            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] RANGE WALK page=%lu/%lu status=0x%08X GVA=0x%llX\n",
-                i + 1, pageCount, status, (unsigned long long)guestVa);
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] RANGE WALK page=%lu/%lu status=0x%08X GVA=0x%llX expectedGPA=0x%llX expectedHPA=0x%llX\n",
+                i + 1, pageCount, status, (unsigned long long)guestVa,
+                (unsigned long long)Context->TargetRangePages[i].GuestPhysicalAddress,
+                (unsigned long long)Context->TargetRangePages[i].ShadowHostPa.QuadPart);
             return status;
         }
 
         PVOID originalPage = (PUCHAR)systemVa + (i * SVM_GUEST_PAGE_SIZE);
         PVOID shadowPage = Context->TargetRangePages[i].ShadowPage;
-        if (RtlCompareMemory(originalPage, shadowPage, SVM_GUEST_PAGE_SIZE) !=
-            SVM_GUEST_PAGE_SIZE)
+        const SIZE_T copiedBytes = RtlCompareMemory(
+            originalPage, shadowPage, SVM_GUEST_PAGE_SIZE);
+        if (copiedBytes != SVM_GUEST_PAGE_SIZE)
         {
-            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] SHADOW COPY page=%lu/%lu mismatch\n",
-                i + 1, pageCount);
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] SHADOW COPY page=%lu/%lu matching-bytes=%Iu expected=%llu original=%p shadow=%p\n",
+                i + 1, pageCount, copiedBytes,
+                (unsigned long long)SVM_GUEST_PAGE_SIZE,
+                originalPage, shadowPage);
             return STATUS_DATA_ERROR;
         }
 
@@ -1796,9 +1801,9 @@ static NTSTATUS PrepareProcessRangeSnapshot(
         const ULONG observed = *(volatile ULONG*)originalWordVa;
         if (observed != Request->ExpectedValue)
         {
-            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] RANGE TEST expected=%lu observed=%lu VA=0x%llX\n",
-                Request->ExpectedValue, observed,
-                (unsigned long long)testAddress);
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] RANGE TEST value mismatch PID=%lu VA=0x%llX expected=%lu observed=%lu page-offset=0x%X; no Guest execution\n",
+                Request->ProcessId, (unsigned long long)testAddress,
+                Request->ExpectedValue, observed, pageOffset);
             return STATUS_DATA_ERROR;
         }
 
