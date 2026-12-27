@@ -92,6 +92,12 @@ SvmGuestMemoryBuildAndVerify(
 
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS
+SvmGuestMemoryReserveGpa(
+    _Inout_ PSVM_GUEST_MEMORY_CONTEXT Context,
+    _Out_ PULONG64 GuestPhysicalAddress
+    );
+
+NTSTATUS
 SvmGuestMemoryMapPage(
     _Inout_ PSVM_GUEST_MEMORY_CONTEXT Context,
     _Inout_ PSVM_NPT_CONTEXT Npt,
