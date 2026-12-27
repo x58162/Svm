@@ -120,22 +120,6 @@ static VOID ReleaseTargetProcessPage(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
         Context->TargetPageMdl = nullptr;
     }
     Context->TargetPageSystemVa = nullptr;
-    if (Context->TargetRangeMdl != nullptr)
-    {
-        MmUnlockPages(Context->TargetRangeMdl);
-        IoFreeMdl(Context->TargetRangeMdl);
-        Context->TargetRangeMdl = nullptr;
-    }
-    for (ULONG page = 0; page < SVM_PROCESS_RANGE_MAX_PAGES; ++page)
-    {
-        if (Context->TargetRangePages[page].ShadowPage != nullptr)
-            MmFreeContiguousMemory(Context->TargetRangePages[page].ShadowPage);
-        RtlZeroMemory(&Context->TargetRangePages[page],
-            sizeof(Context->TargetRangePages[page]));
-    }
-    Context->TargetRangeSystemVa = nullptr;
-    Context->TargetRangeBaseVa = 0;
-    Context->TargetRangePageCount = 0;
     Context->NptWriteFaultExpected = FALSE;
     Context->TargetProcessId = 0;
     Context->TargetProcessAddress = 0;
