@@ -20,8 +20,16 @@ typedef struct DECLSPEC_ALIGN(0x1000) _SVM_NPT_PAGE
 C_ASSERT(sizeof(SVM_NPT_PAGE) == SVM_NPT_PAGE_SIZE);
 C_ASSERT(__alignof(SVM_NPT_PAGE) == SVM_NPT_PAGE_SIZE);
 
+typedef struct _SVM_NPT_TABLE_ALLOCATION
+{
+    LIST_ENTRY Link;
+    PSVM_NPT_PAGE VirtualAddress;
+    PHYSICAL_ADDRESS PhysicalAddress;
+} SVM_NPT_TABLE_ALLOCATION, *PSVM_NPT_TABLE_ALLOCATION;
+
 typedef struct _SVM_NPT_CONTEXT
 {
+    LIST_ENTRY TablePageList;
     PSVM_NPT_PAGE Pml4;
     PHYSICAL_ADDRESS Pml4PhysicalAddress;
     PSVM_NPT_PAGE Pdpt;
