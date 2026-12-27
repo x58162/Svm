@@ -23,9 +23,10 @@
 #endif
 
 #ifndef SVM_SVM_ONLY_MODE
-// Phase 1: run the isolated Guest with identity GPA=HPA and NestedPaging=0.
-// Switch to 0 only after the standalone SVM VMRUN/VMMCALL smoke test passes.
-#define SVM_SVM_ONLY_MODE 1
+// Enable NPT-backed Guest memory preparation and Process Range mapping.
+// This does NOT enable hardware Guest entry: SVM_ENABLE_EXPERIMENTAL_VMRUN
+// remains independently fail-closed until the VMRUN transition is audited.
+#define SVM_SVM_ONLY_MODE 0
 #endif
 
 #ifndef SVM_ALLOW_VMWARE_NESTED_SVM
