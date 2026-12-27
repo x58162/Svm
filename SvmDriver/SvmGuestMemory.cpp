@@ -210,7 +210,9 @@ SvmGuestMemoryBuildAndVerify(
     Context->GuestStackGva = SVM_GUEST_STACK_GVA + SVM_GUEST_PAGE_SIZE - sizeof(ULONG64);
     Context->GuestIdtGva = SVM_GUEST_IDT_GVA;
 
-    if (!Context->GuestPayloadVerified ||
+    if (*(volatile ULONG*)Context->TestOriginalPage != 100 ||
+        *(volatile ULONG*)Context->TestShadowPage != 999 ||
+        !Context->GuestPayloadVerified ||
         !SvmGuestResolveGva(Context, Context->GuestCodeGva,
             &codeResolvedGpa, &codeLeaf) ||
         !SvmGuestResolveGva(Context, Context->GuestStackGva,
@@ -263,7 +265,7 @@ SvmGuestMemoryBuildAndVerify(
         *(volatile ULONG*)Context->TestShadowPage,
         (unsigned long long)Context->TestDataGva,
         (unsigned long long)Context->TestDataGpa);
-    SVM_DETAIL("[SVM][GUESTMEM] GPA values are synthetic; seven pages are connected through NPT before the opt-in VMRUN smoke test.\n");
+    SVM_DETAIL("[SVM][GUESTMEM] GPA values are synthetic; eight Guest GPA pages are mapped through NPT. The original test page is host-only and remains separate from the guest-visible shadow page.\n");
     return STATUS_SUCCESS;
 
 Failure:
