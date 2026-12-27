@@ -2551,11 +2551,14 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     {
         const ULONG64 valueOffset =
             context->TargetProcessAddress & (SVM_GUEST_PAGE_SIZE - 1);
+        const ULONG64 guestDataVa = context->TargetProcessAddress != 0
+            ? context->TargetProcessAddress
+            : context->GuestMemory.TestDataGva;
         const ULONG originalAtTarget = *(volatile ULONG*)(
             (PUCHAR)context->GuestMemory.TestOriginalPage + valueOffset);
         SVM_EVENT("[SVM][NPT] PASS CPU G%u:N%u NestedPaging=ON GuestVA=0x%llX GuestRead=%lu ShadowWrite=%lu OriginalAtVA=%lu; VMMCALL exit and Host MSR restore PASS\n",
             context->ProcessorNumber.Group, context->ProcessorNumber.Number,
-            (unsigned long long)context->TargetProcessAddress,
+            (unsigned long long)guestDataVa,
             context->GuestMemory.TestExpectedValue,
             context->GuestMemory.TestReplacementValue,
             originalAtTarget);
