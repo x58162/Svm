@@ -95,6 +95,12 @@ typedef struct _SVM_STATUS
     ULONG ShadowWriteValue;
     ULONG OriginalValue;
 
+    // Last observed Nested Page Fault from the read-only NPT write test.
+    ULONG NptFaultObserved;
+    ULONG64 NptFaultInfo1;
+    ULONG64 NptFaultGpa;
+    ULONG64 NptFaultGuestRip;
+
 } SVM_STATUS, *PSVM_STATUS;
 
 #if defined(_KERNEL_MODE) || defined(_NTDDK_)
