@@ -31,6 +31,13 @@ static void PrintStatus(const SVM_STATUS& status)
         (status.Flags & SVM_FLAG_VMRUN_PASSED) ? "YES" : "NO");
     printf("VMCB Size          : 0x%lX\n", status.VmcbSize);
     printf("VMCB Alignment     : 0x%lX\n", status.VmcbAlignment);
+    printf("NPT Fault Observed : %s\n", status.NptFaultObserved ? "YES" : "NO");
+    if (status.NptFaultObserved)
+    {
+        printf("NPT Fault Info1    : 0x%llX\n", status.NptFaultInfo1);
+        printf("NPT Fault GPA      : 0x%llX\n", status.NptFaultGpa);
+        printf("NPT Fault Guest RIP: 0x%llX\n", status.NptFaultGuestRip);
+    }
 
     for (ULONG i = 0; i < status.ProcessorCount &&
          i < SVM_MAX_PROCESSORS; ++i)
