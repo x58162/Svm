@@ -1399,6 +1399,8 @@ static NTSTATUS PrepareProcessValueSnapshot(
     }
     Context->NptWriteFaultExpected = TRUE;
     Context->NptFaultObserved = FALSE;
+    DbgPrint("[SVM][NPF] Armed read-only NPT leaf GPA=0x%llX; Guest read allowed, Guest write must VMEXIT\n",
+        (unsigned long long)(Context->GuestMemory.TestDataGpa & SVM_NPT_ADDRESS_MASK));
     Context->NptFaultInfo1 = 0;
     Context->NptFaultGpa = 0;
     Context->NptFaultGuestRip = 0;
@@ -2210,9 +2212,9 @@ static NTSTATUS DispatchDeviceControl(
             {
                 const ULONG64 valueOffset =
                     nptContext->TargetProcessAddress & (SVM_GUEST_PAGE_SIZE - 1);
-                const ULONG shadowValue = *(volatile ULONG*)(
+                ULONG shadowValue = *(volatile ULONG*)(
                     (PUCHAR)nptContext->GuestMemory.TestShadowPage + valueOffset);
-                const ULONG originalValue = *(volatile ULONG*)(
+                ULONG originalValue = *(volatile ULONG*)(
                     (PUCHAR)nptContext->GuestMemory.TestOriginalPage + valueOffset);
                 if (nptContext->NptFaultObserved)
                 {
