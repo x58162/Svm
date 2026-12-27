@@ -1632,8 +1632,61 @@ static NTSTATUS PrepareProcessRangeSnapshot(
         return status;
     }
 
+    // Verify Guest VA -> synthetic GPA -> shadow HPA and prove the
+    // host shadow backing is independent from the pinned original process page.
+    for (ULONG i = 0; i < pageCount; ++i)
+    {
+        const ULONG64 guestVa = baseVa + ((ULONG64)i * SVM_GUEST_PAGE_SIZE);
+        ULONG64 resolvedGpa = 0;
+        ULONG64 resolvedHpa = 0;
+        status = SvmGuestMemoryVerifyPageMapping(
+            &Context->GuestMemory, &Context->Npt, guestVa,
+            Context->TargetRangePages[i].GuestPhysicalAddress,
+            Context->TargetRangePages[i].ShadowHostPa,
+            &resolvedGpa, &resolvedHpa);
+        if (!NT_SUCCESS(status))
+        {
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] RANGE WALK page=%lu/%lu status=0x%08X GVA=0x%llX\\n",
+                i + 1, pageCount, status, (unsigned long long)guestVa);
+            return status;
+        }
+
+        PVOID originalPage = (PUCHAR)systemVa + (i * SVM_GUEST_PAGE_SIZE);
+        PVOID shadowPage = Context->TargetRangePages[i].ShadowPage;
+        if (RtlCompareMemory(originalPage, shadowPage, SVM_GUEST_PAGE_SIZE) !=
+            SVM_GUEST_PAGE_SIZE)
+        {
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] SHADOW COPY page=%lu/%lu mismatch\\n",
+                i + 1, pageCount);
+            return STATUS_DATA_ERROR;
+        }
+
+        const ULONG originalWord = *(volatile ULONG*)originalPage;
+        const ULONG probeWord = originalWord ^ 0xA5A55A5AUL;
+        *(volatile ULONG*)shadowPage = probeWord;
+        KeMemoryBarrier();
+        const ULONG shadowReadback = *(volatile ULONG*)shadowPage;
+        const ULONG originalReadback = *(volatile ULONG*)originalPage;
+        *(volatile ULONG*)shadowPage = originalWord;
+        KeMemoryBarrier();
+
+        if (shadowReadback != probeWord || originalReadback != originalWord ||
+            *(volatile ULONG*)shadowPage != originalWord)
+        {
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] HOST SHADOW ISOLATION page=%lu/%lu original=%08X shadow=%08X expected=%08X\\n",
+                i + 1, pageCount, originalReadback,
+                *(volatile ULONG*)shadowPage, originalWord);
+            return STATUS_DATA_ERROR;
+        }
+
+        SVM_EVENT("[SVM][NPT][PROCESS] RANGE WALK PASS page=%lu/%lu GVA=0x%llX GPA=0x%llX HPA=0x%llX; SHADOW COPY PASS; HOST SHADOW ISOLATION PASS\\n",
+            i + 1, pageCount, (unsigned long long)guestVa,
+            (unsigned long long)resolvedGpa,
+            (unsigned long long)resolvedHpa);
+    }
+
     KeMemoryBarrier();
-    SVM_EVENT("[SVM][NPT][PROCESS] RANGE MAP PASS PID=%lu VA=0x%llX Length=0x%X Pages=%lu; original process pages remain read-only and Guest sees shadow pages only\n",
+    SVM_EVENT("[SVM][NPT][PROCESS] RANGE VERIFY PASS PID=%lu VA=0x%llX Length=0x%X Pages=%lu; page-table and NPT translations verified; host shadow isolation verified; VMRUN not executed\\n",
         Request->ProcessId, (unsigned long long)Request->Address,
         Request->Length, pageCount);
     return STATUS_SUCCESS;
