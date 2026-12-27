@@ -65,6 +65,8 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     BOOLEAN VmrunPassed;
     SVM_NPT_CONTEXT Npt;
     SVM_GUEST_MEMORY_CONTEXT GuestMemory;
+    ULONG TargetProcessId;
+    ULONG64 TargetProcessAddress;
 } SVM_PROCESSOR_CONTEXT, *PSVM_PROCESSOR_CONTEXT;
 
 static SVM_PROCESSOR_CONTEXT g_ProcessorContexts[SVM_MAX_PROCESSORS] = {};
@@ -1213,16 +1215,37 @@ static NTSTATUS PrepareProcessValueSnapshot(
     _Inout_ PSVM_PROCESSOR_CONTEXT Context
     )
 {
+#if SVM_SVM_ONLY_MODE
+    UNREFERENCED_PARAMETER(Request);
+    UNREFERENCED_PARAMETER(Context);
+    return STATUS_NOT_SUPPORTED;
+#else
     if (Request == nullptr || Context == nullptr ||
         Request->ProcessId == 0 || Request->Reserved != 0 ||
         Request->Address == 0 ||
         Request->Address > (ULONG64)MmHighestUserAddress ||
         (Request->Address & (sizeof(ULONG) - 1)) != 0 ||
-        (Request->Address & 0xFFFULL) > (0x1000ULL - sizeof(ULONG)) ||
         Context->GuestMemory.TestOriginalPage == nullptr ||
         Context->GuestMemory.TestShadowPage == nullptr ||
-        Context->GuestMemory.CodePage == nullptr)
+        Context->GuestMemory.CodePage == nullptr ||
+        Context->GuestMemory.Pd == nullptr ||
+        Context->GuestMemory.Pt == nullptr)
         return STATUS_INVALID_PARAMETER;
+
+    const ULONG64 pageOffset = Request->Address & (SVM_GUEST_PAGE_SIZE - 1);
+    const ULONG64 processPageVa = Request->Address & ~(SVM_GUEST_PAGE_SIZE - 1);
+    const ULONG pml4Index = (ULONG)((Request->Address >> 39) & 0x1FF);
+    const ULONG pdptIndex = (ULONG)((Request->Address >> 30) & 0x1FF);
+    const ULONG pdIndex = (ULONG)((Request->Address >> 21) & 0x1FF);
+    const ULONG ptIndex = (ULONG)((Request->Address >> 12) & 0x1FF);
+
+    // This isolated Guest currently has one PML4, one PDPT and one PT page.
+    // Alias one user VA through an unused PTE in that PT. The selected address
+    // must be in the first 1-GiB region and must not collide with Guest code,
+    // stack, IDT, or the fixed smoke-test data entries (PTE 0..3).
+    if (pml4Index != 0 || pdptIndex != 0 || ptIndex < 4 ||
+        processPageVa > ((ULONG64)MmHighestUserAddress - (SVM_GUEST_PAGE_SIZE - 1)))
+        return STATUS_NOT_SUPPORTED;
 
     PEPROCESS targetProcess = nullptr;
     NTSTATUS status = PsLookupProcessByProcessId(
@@ -1237,11 +1260,11 @@ static NTSTATUS PrepareProcessValueSnapshot(
     {
         KeStackAttachProcess((PRKPROCESS)targetProcess, &apcState);
         attached = TRUE;
-        ProbeForRead(
-            (PVOID)(ULONG_PTR)Request->Address,
-            sizeof(observed),
-            __alignof(ULONG));
-        observed = *(volatile ULONG*)(ULONG_PTR)Request->Address;
+        ProbeForRead((PVOID)(ULONG_PTR)processPageVa,
+            SVM_GUEST_PAGE_SIZE, SVM_GUEST_PAGE_SIZE);
+        RtlCopyMemory(Context->GuestMemory.TestOriginalPage,
+            (PVOID)(ULONG_PTR)processPageVa, SVM_GUEST_PAGE_SIZE);
+        observed = *(volatile ULONG*)((PUCHAR)Context->GuestMemory.TestOriginalPage + pageOffset);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -1256,36 +1279,60 @@ static NTSTATUS PrepareProcessValueSnapshot(
         return status;
     if (observed != Request->ExpectedValue)
     {
-        DbgPrint("[SVM][NPT][PROCESS] Stale value at PID=%lu VA=0x%llX observed=%lu expected=%lu\\n",
+        DbgPrint("[SVM][NPT][PROCESS] Stale value PID=%lu VA=0x%llX observed=%lu expected=%lu\n",
             Request->ProcessId, (unsigned long long)Request->Address,
             observed, Request->ExpectedValue);
         return STATUS_REVISION_MISMATCH;
     }
 
+    // The Guest page table maps the selected process VA to the synthetic
+    // TestData GPA. NPT then maps that GPA to the private Shadow HPA.
+    // The host process's original physical page is never exposed to Guest.
+    const ULONG64 guestPtGpa = Context->GuestMemory.GuestCr3 +
+        (3 * SVM_GUEST_PAGE_SIZE);
+    Context->GuestMemory.Pd->Entry[pdIndex] =
+        (guestPtGpa & SVM_GUEST_ADDRESS_MASK) |
+        SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE | SVM_GUEST_PTE_USER;
+    Context->GuestMemory.Pt->Entry[ptIndex] =
+        (Context->GuestMemory.TestDataGpa & SVM_GUEST_ADDRESS_MASK) |
+        SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE |
+        SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX;
+
+    if ((Context->GuestMemory.Pd->Entry[pdIndex] & SVM_GUEST_ADDRESS_MASK) !=
+            (guestPtGpa & SVM_GUEST_ADDRESS_MASK) ||
+        (Context->GuestMemory.Pt->Entry[ptIndex] & SVM_GUEST_ADDRESS_MASK) !=
+            (Context->GuestMemory.TestDataGpa & SVM_GUEST_ADDRESS_MASK))
+        return STATUS_DATA_ERROR;
+
+    // Keep a complete page snapshot, then make the Guest-visible shadow page
+    // an independent copy. Guest writes cannot reach the target process page.
+    RtlCopyMemory(Context->GuestMemory.TestShadowPage,
+        Context->GuestMemory.TestOriginalPage, SVM_GUEST_PAGE_SIZE);
+
+    UCHAR* code = (UCHAR*)Context->GuestMemory.CodePage;
+    RtlCopyMemory(code + 2, &Request->Address, sizeof(Request->Address));
+    RtlCopyMemory(code + 14, &Request->ExpectedValue, sizeof(ULONG));
+    RtlCopyMemory(code + 22, &Request->ReplacementValue, sizeof(ULONG));
+    Context->GuestMemory.TestDataGva = Request->Address;
+    Context->GuestMemory.TestExpectedValue = Request->ExpectedValue;
+    Context->GuestMemory.TestReplacementValue = Request->ReplacementValue;
+    Context->TargetProcessId = Request->ProcessId;
+    Context->TargetProcessAddress = Request->Address;
+
     // Reset the one-shot guard so each explicit process-value request can run
     // once against a fresh snapshot on the already-prepared VMCB.
     Context->VmrunExecuted = FALSE;
     Context->VmrunPassed = FALSE;
-
-    // The target process is only read. The guest-visible leaf continues to
-    // map TestShadowHostPa; the original snapshot remains host-only.
-    RtlZeroMemory(Context->GuestMemory.TestOriginalPage, SVM_GUEST_PAGE_SIZE);
-    RtlZeroMemory(Context->GuestMemory.TestShadowPage, SVM_GUEST_PAGE_SIZE);
-    *(volatile ULONG*)Context->GuestMemory.TestOriginalPage = observed;
-    *(volatile ULONG*)Context->GuestMemory.TestShadowPage = observed;
-
-    // NPT payload encoding: CMP ECX, imm32 at byte 14; MOV [RAX], imm32 at 22.
-    UCHAR* code = (UCHAR*)Context->GuestMemory.CodePage;
-    RtlCopyMemory(code + 14, &Request->ExpectedValue, sizeof(ULONG));
-    RtlCopyMemory(code + 22, &Request->ReplacementValue, sizeof(ULONG));
-    Context->GuestMemory.TestExpectedValue = Request->ExpectedValue;
-    Context->GuestMemory.TestReplacementValue = Request->ReplacementValue;
     KeMemoryBarrier();
 
-    DbgPrint("[SVM][NPT][PROCESS] Snapshot PASS PID=%lu VA=0x%llX value=%lu replacement=%lu; target remains read-only\\n",
+    DbgPrint("[SVM][NPT][PROCESS] Guest VA alias prepared PID=%lu VA=0x%llX page=0x%llX PML4=%lu PDPT=%lu PD=%lu PT=%lu; Guest GPA=0x%llX -> Shadow HPA=0x%llX; snapshot=%lu replacement=%lu\n",
         Request->ProcessId, (unsigned long long)Request->Address,
+        (unsigned long long)processPageVa, pml4Index, pdptIndex, pdIndex, ptIndex,
+        (unsigned long long)Context->GuestMemory.TestDataGpa,
+        (unsigned long long)Context->GuestMemory.TestShadowHostPa.QuadPart,
         observed, Request->ReplacementValue);
     return STATUS_SUCCESS;
+#endif
 }
 
 // Execute the deterministic VMMCALL payload on one pinned logical CPU.
@@ -1571,25 +1618,68 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return status;
 
 #if !SVM_SVM_ONLY_MODE
-    // A valid SVM1 signature means Guest read 999 before writing 777.
-    // Verify the physical shadow backing changed while the host-only original
-    // page remained 100; this is the first end-to-end NPT data-path assertion.
-    const ULONG shadowValue = *(volatile ULONG*)context->GuestMemory.TestShadowPage;
-    const ULONG originalValue = *(volatile ULONG*)context->GuestMemory.TestOriginalPage;
+    const ULONG64 pageOffset = context->TargetProcessAddress &
+        (SVM_GUEST_PAGE_SIZE - 1);
+    const ULONG shadowValue =
+        *(volatile ULONG*)((PUCHAR)context->GuestMemory.TestShadowPage + pageOffset);
+    const ULONG originalSnapshotValue =
+        *(volatile ULONG*)((PUCHAR)context->GuestMemory.TestOriginalPage + pageOffset);
     const ULONG expectedValue = context->GuestMemory.TestExpectedValue;
     const ULONG replacementValue = context->GuestMemory.TestReplacementValue;
-    if (shadowValue != replacementValue || originalValue != expectedValue)
+    if (shadowValue != replacementValue || originalSnapshotValue != expectedValue)
     {
-        DbgPrint("[SVM][NPT][TEST] FAIL: shadow=%lu expected=777 original=%lu expected=100\n",
-            shadowValue, originalValue);
+        DbgPrint("[SVM][NPT][TEST] FAIL: shadow=%lu expected=%lu original-snapshot=%lu expected=%lu\n",
+            shadowValue, replacementValue, originalSnapshotValue, expectedValue);
         return STATUS_DATA_ERROR;
     }
-    DbgPrint("[SVM][NPT][TEST] PASS: Guest read 999 via GVA 0x%llX; Guest wrote 777 to shadow HPA 0x%llX; original HPA remains 100\n",
-        expectedValue,
+
+    // Re-read the real target process after Guest exit. The Guest only saw the
+    // shadow HPA; the process VA must still contain the original value.
+    if (context->TargetProcessId != 0 && context->TargetProcessAddress != 0)
+    {
+        PEPROCESS targetProcess = nullptr;
+        NTSTATUS verifyStatus = PsLookupProcessByProcessId(
+            (HANDLE)(ULONG_PTR)context->TargetProcessId, &targetProcess);
+        if (!NT_SUCCESS(verifyStatus))
+            return verifyStatus;
+
+        ULONG targetValue = 0;
+        KAPC_STATE verifyApc = {};
+        BOOLEAN verifyAttached = FALSE;
+        __try
+        {
+            KeStackAttachProcess((PRKPROCESS)targetProcess, &verifyApc);
+            verifyAttached = TRUE;
+            ProbeForRead((PVOID)(ULONG_PTR)context->TargetProcessAddress,
+                sizeof(targetValue), __alignof(ULONG));
+            targetValue = *(volatile ULONG*)(ULONG_PTR)context->TargetProcessAddress;
+        }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            verifyStatus = GetExceptionCode();
+        }
+        if (verifyAttached)
+            KeUnstackDetachProcess(&verifyApc);
+        ObDereferenceObject(targetProcess);
+
+        if (!NT_SUCCESS(verifyStatus) || targetValue != expectedValue)
+        {
+            DbgPrint("[SVM][NPT][PROCESS] FAIL: target read status=0x%08X value=%lu expected=%lu\n",
+                verifyStatus, targetValue, expectedValue);
+            return NT_SUCCESS(verifyStatus) ? STATUS_DATA_ERROR : verifyStatus;
+        }
+        DbgPrint("[SVM][NPT][PROCESS] Target process unchanged PID=%lu VA=0x%llX value=%lu PASS\n",
+            context->TargetProcessId,
+            (unsigned long long)context->TargetProcessAddress,
+            targetValue);
+    }
+
+    DbgPrint("[SVM][NPT][PROCESS] PASS: Guest VA=0x%llX read=%lu; NPT GPA=0x%llX -> Shadow HPA=0x%llX write=%lu; original snapshot=%lu unchanged\n",
         (unsigned long long)context->GuestMemory.TestDataGva,
-        replacementValue,
+        expectedValue,
+        (unsigned long long)context->GuestMemory.TestDataGpa,
         (unsigned long long)context->GuestMemory.TestShadowHostPa.QuadPart,
-        originalValue);
+        shadowValue, originalSnapshotValue);
 #endif
 
     context->VmrunPassed = TRUE;
