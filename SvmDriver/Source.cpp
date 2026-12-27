@@ -458,6 +458,9 @@ SvmVmrunPreflight(
         DbgPrint("[SVM][PREFLIGHT] EXPERIMENTAL: VMware hypervisor detected; nested SVM opt-in enabled; vendor EBX=%08X ECX=%08X EDX=%08X\\n",
             (ULONG)hv[1], (ULONG)hv[2], (ULONG)hv[3]);
 #else
+        // Keep the vendor detection result explicitly consumed when the
+        // VMware nested-SVM opt-in is compiled out (MSVC /W4 C4189).
+        (void)isVmware;
         DbgPrint("[SVM][PREFLIGHT] FAIL: hypervisor-present environment; VMware nested SVM opt-in is disabled; vendor EBX=%08X ECX=%08X EDX=%08X\\n",
             (ULONG)hv[1], (ULONG)hv[2], (ULONG)hv[3]);
         return STATUS_NOT_SUPPORTED;
