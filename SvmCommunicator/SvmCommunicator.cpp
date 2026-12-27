@@ -178,10 +178,12 @@ int main(int argc, char** argv)
     bool success = SendRequest(
         hDevice, IOCTL_SVM_GET_STATUS, "GET STATUS", status);
 
+    bool vmcbAllocated = false;
     if (success)
     {
         success = SendRequest(
             hDevice, IOCTL_SVM_ALLOCATE_VMCB, "ALLOCATE VMCB", status);
+        vmcbAllocated = success;
     }
 
     if (success)
@@ -285,16 +287,15 @@ int main(int argc, char** argv)
         printf("[SKIP] VMRUN not requested. Use --vmrun to opt in.\n");
     }
 
-    if (success)
+    if (vmcbAllocated)
     {
-        success = SendRequest(
+        const bool freeSuccess = SendRequest(
             hDevice, IOCTL_SVM_FREE_VMCB, "FREE VMCB", status);
-    }
+        success = success && freeSuccess;
 
-    if (success)
-    {
-        success = SendRequest(
+        const bool finalStatusSuccess = SendRequest(
             hDevice, IOCTL_SVM_GET_STATUS, "FINAL STATUS", status);
+        success = success && finalStatusSuccess;
     }
 
     CloseHandle(hDevice);
