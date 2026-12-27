@@ -33,7 +33,7 @@
 
 // Test one aligned 32-bit value from a caller-selected process address.
 // The driver snapshots it into a private original/shadow page pair; Guest
-// writes only to the shadow page and never writes back to the target process.
+// accesses only the shadow mapping, and the NPT test can deny its write.
 typedef struct _SVM_PROCESS_VALUE_REQUEST
 {
     ULONG ProcessId;
