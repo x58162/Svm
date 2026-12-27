@@ -32,17 +32,15 @@ SvmVmloadRaw PROC
     ret
 SvmVmloadRaw ENDP
 
-; VOID SvmVmrunInstructionRaw(ULONG64 GuestVmcbPA)
+; VOID SvmVmrunInstructionRaw(ULONG64 GuestVmcbPA, ULONG64 HostCr2)
 ;
-; This wrapper is intentionally limited to the audited leaf-only Guest payload:
-; MOV/CMP/store/VMMCALL/HLT. That payload never reads or writes FS/GS/TR/LDTR,
-; syscall MSRs, SIMD, or FPU state. Therefore do not execute VMLOAD/VMSAVE here:
-; those instructions would replace Windows' live segment/syscall state and
-; create an unsafe exception-dispatch window if Guest entry faults.
+; This minimal Guest payload uses integer MOV/CMP/store/VMMCALL/HLT only.
+; It never accesses VMLOAD/VMSAVE-managed FS/GS/TR/LDTR or syscall state, nor
+; SIMD/FPU state, so the host's additional state remains untouched.
 ;
-; VMRUN itself uses RAX for the VMCB PA. The processor saves/restores host
-; RIP/RSP/RAX through VM_HSAVE_PA. All Windows nonvolatile GPRs are preserved
-; by this wrapper. No volatile register is used to carry data across VMRUN.
+; VMRUN does not save/restore CR2. Preserve it on the host stack and restore it
+; immediately after VMRUN, before STGI can deliver a pending host interrupt.
+; Do not carry volatile GPR values across VMRUN; preserve Windows nonvolatiles.
 SvmVmrunInstructionRaw PROC FRAME
     push    rbx
     .pushreg rbx
@@ -60,13 +58,19 @@ SvmVmrunInstructionRaw PROC FRAME
     .pushreg r14
     push    r15
     .pushreg r15
+    sub     rsp, 8
+    .allocstack 8
     .endprolog
 
-    mov     rax, rcx
+    mov     qword ptr [rsp], rdx ; host CR2 snapshot
+    mov     rax, rcx             ; Guest VMCB physical address
     db      0Fh, 01h, 0DDh       ; CLGI - defer maskable interrupts during entry
     db      0Fh, 01h, 0D8h       ; VMRUN RAX
+    mov     rax, qword ptr [rsp]
+    mov     cr2, rax             ; restore host CR2 before pending interrupts
     db      0Fh, 01h, 0DCh       ; STGI - restore host interrupt delivery
 
+    add     rsp, 8
     pop     r15
     pop     r14
     pop     r13
