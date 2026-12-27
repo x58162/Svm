@@ -237,6 +237,13 @@ SvmGuestMemoryBuildAndVerify(
     // Immutable original and separate guest-visible shadow page.
     const ULONG originalValue = 100;
     const ULONG shadowValue = 999;
+    // Keep the software validation fields synchronized with the default
+    // NPT guest payload. Without these defaults, the standalone VMRUN
+    // smoke-test fails ValidatePreparedGuestState before any Process
+    // Snapshot request has had a chance to populate the request-specific
+    // values (999/777).
+    Context->TestExpectedValue = shadowValue;
+    Context->TestReplacementValue = 777;
     RtlCopyMemory(Context->TestOriginalPage, &originalValue, sizeof(originalValue));
     RtlCopyMemory(Context->TestShadowPage, Context->TestOriginalPage, SVM_GUEST_PAGE_SIZE);
     RtlCopyMemory(Context->TestShadowPage, &shadowValue, sizeof(shadowValue));
