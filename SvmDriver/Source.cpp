@@ -1946,7 +1946,7 @@ static NTSTATUS RunGuestReentryOnce(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
             __readmsr(0xC0010117) != hsavePa)
             ExRaiseStatus(STATUS_DEVICE_NOT_READY);
 
-        SvmVmrunInstructionRaw(vmcbPa);
+        SvmVmrunInstructionRaw(vmcbPa, hostCr2);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -2168,7 +2168,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
             ExRaiseStatus(STATUS_DEVICE_NOT_READY);
         }
 
-        SvmVmrunInstructionRaw(vmcbPa);
+        SvmVmrunInstructionRaw(vmcbPa, hostCr2);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
