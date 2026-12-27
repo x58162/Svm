@@ -43,6 +43,10 @@ typedef struct _SVM_PROCESS_RANGE_REQUEST
     ULONG ProcessId;
     ULONG Length;
     ULONG64 Address;
+    // Optional bounded Guest test. TestAddress=0 keeps map-only behavior.
+    ULONG64 TestAddress;
+    ULONG ExpectedValue;
+    ULONG ReplacementValue;
 } SVM_PROCESS_RANGE_REQUEST, *PSVM_PROCESS_RANGE_REQUEST;
 
 // Test one aligned 32-bit value from a caller-selected process address.
