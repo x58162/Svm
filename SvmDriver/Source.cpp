@@ -493,7 +493,7 @@ static NTSTATUS ValidatePreparedGuestState(
 // before touching VM_HSAVE_PA/EFER or issuing VMRUN. This is not a substitute
 // for the AMD APM's architectural validity rules; it makes all software,
 // CPU-capability, and address-translation checks explicit and fail-closed.
-static NTSTATUS
+NTSTATUS
 SvmVmrunPreflight(
     _In_ const SVM_PROCESSOR_CONTEXT* Context
     )
@@ -1857,7 +1857,7 @@ static NTSTATUS PrepareProcessRangeSnapshot(
 // Re-enter the same Guest exactly once after an NPT write fault has been
 // resolved. The VMCB RIP is intentionally left at the faulting instruction;
 // TlbControl=1 forces a fresh translation after the NPT leaf becomes writable.
-static NTSTATUS RunGuestReentryOnce(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
+NTSTATUS RunGuestReentryOnce(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
 {
     if (Context == nullptr || Context->Vmcb == nullptr ||
         Context->Hsave == nullptr || Context->HostStateVmcb == nullptr ||
