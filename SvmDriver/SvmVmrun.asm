@@ -65,10 +65,10 @@ SvmVmrunInstructionRaw PROC FRAME
 
     mov     qword ptr [rsp], rdx ; host CR2 snapshot
     mov     qword ptr [rsp+8], r8 ; host VMLOAD state VMCB PA
+    db      0Fh, 01h, 0DDh       ; CLGI - close interrupt window before host save
     mov     rax, qword ptr [rsp+8]
     db      0Fh, 01h, 0DBh       ; VMSAVE RAX - preserve host FS/GS/TR/MSRs
     mov     rax, rcx             ; Guest VMCB physical address
-    db      0Fh, 01h, 0DDh       ; CLGI - defer maskable interrupts during entry
     db      0Fh, 01h, 0D8h       ; VMRUN RAX
     mov     rax, qword ptr [rsp+8]
     db      0Fh, 01h, 0DAh       ; VMLOAD RAX - restore host FS/GS/TR/MSRs
