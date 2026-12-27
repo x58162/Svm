@@ -1,4 +1,4 @@
-﻿#include <ntddk.h>
+#include <ntifs.h>
 #include "SvmLog.h"
 #include <intrin.h>
 
