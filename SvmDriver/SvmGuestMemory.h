@@ -1,6 +1,7 @@
 #pragma once
 
 #include <ntddk.h>
+#include "SvmNpt.h"
 
 #define SVM_GUEST_PAGE_SIZE       0x1000ULL
 #define SVM_GUEST_PAGE_ENTRIES    512
@@ -27,6 +28,14 @@ typedef struct DECLSPEC_ALIGN(0x1000) _SVM_GUEST_PAGE_TABLE
 C_ASSERT(sizeof(SVM_GUEST_PAGE_TABLE) == SVM_GUEST_PAGE_SIZE);
 C_ASSERT(__alignof(SVM_GUEST_PAGE_TABLE) == SVM_GUEST_PAGE_SIZE);
 
+typedef struct _SVM_GUEST_TABLE_ALLOCATION
+{
+    LIST_ENTRY Link;
+    PSVM_GUEST_PAGE_TABLE VirtualAddress;
+    PHYSICAL_ADDRESS HostPhysicalAddress;
+    ULONG64 GuestPhysicalAddress;
+} SVM_GUEST_TABLE_ALLOCATION, *PSVM_GUEST_TABLE_ALLOCATION;
+
 typedef struct _SVM_GUEST_MEMORY_CONTEXT
 {
     PSVM_GUEST_PAGE_TABLE Pml4;
@@ -38,6 +47,15 @@ typedef struct _SVM_GUEST_MEMORY_CONTEXT
     PVOID IdtPage;
     PVOID TestOriginalPage;
     PVOID TestShadowPage;
+
+    LIST_ENTRY AdditionalTablePages;
+    ULONG64 GuestGpaBase;
+    ULONG64 NextDynamicGpa;
+    ULONG64 Pml4Gpa;
+    ULONG64 PdptGpa;
+    ULONG64 PdGpa;
+    ULONG64 PtGpa;
+    BOOLEAN IdentityMap;
 
     PHYSICAL_ADDRESS Pml4HostPa;
     PHYSICAL_ADDRESS PdptHostPa;
@@ -73,6 +91,16 @@ SvmGuestMemoryBuildAndVerify(
     );
 
 _IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS
+SvmGuestMemoryMapPage(
+    _Inout_ PSVM_GUEST_MEMORY_CONTEXT Context,
+    _Inout_ PSVM_NPT_CONTEXT Npt,
+    _In_ ULONG64 GuestVirtualAddress,
+    _In_ ULONG64 GuestPhysicalAddress,
+    _In_ PHYSICAL_ADDRESS HostPhysicalAddress,
+    _In_ ULONG64 EntryFlags
+    );
+
 VOID
 SvmGuestMemoryFree(
     _Inout_ PSVM_GUEST_MEMORY_CONTEXT Context
