@@ -123,19 +123,23 @@ int main(int argc, char** argv)
     const bool requestVmrun = (argc == 2 && std::strcmp(argv[1], "--vmrun") == 0);
     const bool requestRangeMap =
         (argc == 5 && std::strcmp(argv[1], "--map-range") == 0);
+    const bool requestRangeTest =
+        (argc == 8 && std::strcmp(argv[1], "--map-range-test") == 0);
+    bool rangeRunBlocked = false;
     SVM_PROCESS_RANGE_REQUEST rangeRequest = {};
-    if (requestRangeMap)
+    if (requestRangeMap || requestRangeTest)
     {
         char* endPid = nullptr;
         char* endAddress = nullptr;
         char* endLength = nullptr;
-        const unsigned long pid = std::strtoul(argv[2], &endPid, 0);
+        const unsigned long long pid = std::strtoull(argv[2], &endPid, 0);
         const unsigned long long address = std::strtoull(argv[3], &endAddress, 0);
-        const unsigned long length = std::strtoul(argv[4], &endLength, 0);
+        const unsigned long long length = std::strtoull(argv[4], &endLength, 0);
         if (endPid == argv[2] || *endPid != '\0' ||
             endAddress == argv[3] || *endAddress != '\0' ||
             endLength == argv[4] || *endLength != '\0' ||
-            pid == 0 || pid > 0xFFFFFFFFUL || length == 0 || length > (SVM_PROCESS_RANGE_MAX_PAGES * 0x1000UL))
+            pid == 0 || pid > 0xFFFFFFFFULL || length == 0 ||
+            length > (SVM_PROCESS_RANGE_MAX_PAGES * 0x1000ULL))
         {
             printf("Invalid PID, address, or length. Maximum range is %u bytes.\n",
                 SVM_PROCESS_RANGE_MAX_PAGES * 0x1000UL);
@@ -144,10 +148,38 @@ int main(int argc, char** argv)
         rangeRequest.ProcessId = (ULONG)pid;
         rangeRequest.Address = (ULONG64)address;
         rangeRequest.Length = (ULONG)length;
+
+        if (requestRangeTest)
+        {
+            char* endTestAddress = nullptr;
+            char* endExpected = nullptr;
+            char* endReplacement = nullptr;
+            const unsigned long long testAddress =
+                std::strtoull(argv[5], &endTestAddress, 0);
+            const unsigned long long expected =
+                std::strtoull(argv[6], &endExpected, 0);
+            const unsigned long long replacement =
+                std::strtoull(argv[7], &endReplacement, 0);
+            if (endTestAddress == argv[5] || *endTestAddress != '\0' ||
+                endExpected == argv[6] || *endExpected != '\0' ||
+                endReplacement == argv[7] || *endReplacement != '\0' ||
+                testAddress == 0 || expected > 0xFFFFFFFFULL ||
+                replacement > 0xFFFFFFFFULL)
+            {
+                printf("Invalid test address, expected value, or replacement value.\n");
+                return 2;
+            }
+            rangeRequest.TestAddress = (ULONG64)testAddress;
+            rangeRequest.ExpectedValue = (ULONG)expected;
+            rangeRequest.ReplacementValue = (ULONG)replacement;
+        }
     }
-    if (argc > 1 && !requestVmrun && !requestRangeMap)
+    if (argc > 1 && !requestVmrun && !requestRangeMap && !requestRangeTest)
     {
-        printf("Usage: SvmCommunicator.exe [--vmrun] | [--map-range PID ADDRESS LENGTH]\n");
+        printf("Usage:\n");
+        printf("  SvmCommunicator.exe --vmrun\n");
+        printf("  SvmCommunicator.exe --map-range PID ADDRESS LENGTH\n");
+        printf("  SvmCommunicator.exe --map-range-test PID BASE LENGTH TEST_ADDRESS EXPECTED REPLACEMENT\n");
         return 2;
     }
 
@@ -226,6 +258,58 @@ int main(int argc, char** argv)
         }
     }
 
+    if (success && requestRangeTest)
+    {
+        DWORD bytesReturned = 0;
+        ZeroMemory(&status, sizeof(status));
+        const BOOL runOk = DeviceIoControl(
+            hDevice,
+            IOCTL_SVM_RUN_PROCESS_RANGE_TEST,
+            nullptr,
+            0,
+            &status,
+            sizeof(status),
+            &bytesReturned,
+            nullptr);
+        if (!runOk)
+        {
+            const DWORD error = GetLastError();
+            if (error == ERROR_NOT_SUPPORTED)
+            {
+                rangeRunBlocked = true;
+                printf("[BLOCKED][EXPECTED] Range Guest VMRUN is disabled by the driver safety gate (Win32 error 50).\n");
+                printf("Guest read/write    : NOT EXECUTED\n");
+                printf("Shadow/Original     : NOT VERIFIED\n");
+            }
+            else
+            {
+                printf("[FAIL] RUN PROCESS RANGE TEST. Win32 error: %lu\n", error);
+                success = false;
+            }
+        }
+        else if (bytesReturned != sizeof(status))
+        {
+            printf("[FAIL] RUN PROCESS RANGE TEST. Unexpected response size: %lu\n",
+                bytesReturned);
+            success = false;
+        }
+        else
+        {
+            PrintStatus(status);
+            if ((status.Flags & SVM_FLAG_VMRUN_PASSED) == 0 ||
+                status.NptTestPassed == 0)
+            {
+                printf("[FAIL] Range Guest execution returned without a verified Shadow/Original result.\n");
+                success = false;
+            }
+            else
+            {
+                printf("[OK] Range Guest test verified: read=%lu shadow=%lu original=%lu\n",
+                    status.GuestReadValue, status.ShadowWriteValue, status.OriginalValue);
+            }
+        }
+    }
+
     if (success && requestVmrun)
     {
         printf("\n[WARNING] This explicitly requests a hardware VMRUN on CPU 0.\n");
@@ -301,7 +385,10 @@ int main(int argc, char** argv)
     CloseHandle(hDevice);
 
     printf("\n========================================\n");
-    printf("%s\n", success ? "       TEST COMPLETED" : "       TEST FAILED");
+    if (rangeRunBlocked)
+        printf("       RANGE PREPARED; VMRUN BLOCKED\n");
+    else
+        printf("%s\n", success ? "       TEST COMPLETED" : "       TEST FAILED");
     printf("========================================\n");
     printf("Press Enter to exit...");
     std::cin.get();
