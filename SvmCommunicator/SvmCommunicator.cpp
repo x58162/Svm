@@ -192,7 +192,7 @@ int main(int argc, char** argv)
             hDevice, IOCTL_SVM_GET_STATUS, "VERIFY VMCB", status);
     }
 
-    if (success && requestRangeMap)
+    if (success && (requestRangeMap || requestRangeTest))
     {
         DWORD bytesReturned = 0;
         ZeroMemory(&status, sizeof(status));
@@ -282,7 +282,7 @@ int main(int argc, char** argv)
             }
         }
     }
-    else if (success && !requestRangeMap)
+    else if (success && !requestRangeMap && !requestRangeTest)
     {
         printf("[SKIP] VMRUN not requested. Use --vmrun to opt in.\n");
     }
