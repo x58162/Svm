@@ -22,6 +22,11 @@
 #define SVM_ENABLE_EXPERIMENTAL_VMRUN 0
 #endif
 
+#ifndef SVM_ALLOW_VMWARE_NESTED_SVM
+// VMware nested SVM is an explicit experimental opt-in, never a default.
+#define SVM_ALLOW_VMWARE_NESTED_SVM 0
+#endif
+
 static PDEVICE_OBJECT g_DeviceObject = nullptr;
 static SVM_STATUS g_SvmStatus = {};
 
@@ -381,17 +386,33 @@ SvmVmrunPreflight(
     if (maxExtendedLeaf < 0x8000000A)
         return STATUS_NOT_SUPPORTED;
 
-    // A hypervisor-present guest is not treated as bare-metal SVM.
-    // Nested SVM must be explicitly enabled and independently validated by
-    // the hypervisor; the prior VMware VMRUN attempt froze this guest.
+    // Hypervisor presence is not itself proof that nested SVM is available.
+    // Permit only an explicit VMware experimental build, and still require
+    // the guest's architectural SVM/NPT/NRIPS checks below. This opt-in does
+    // NOT guarantee VMRUN safety; a nested-entry failure can still hang a VM.
     __cpuid(cpu, 1);
     if (((ULONG)cpu[2] & (1u << 31)) != 0)
     {
         int hv[4] = {};
         __cpuid(hv, (int)0x40000000);
-        DbgPrint("[SVM][PREFLIGHT] FAIL: hypervisor-present environment; CPUID.40000000 vendor regs EBX=%08X ECX=%08X EDX=%08X; nested VMRUN blocked\\n",
+        const BOOLEAN isVmware =
+            (ULONG)hv[1] == 0x61774D56u && // "VMwa"
+            (ULONG)hv[2] == 0x4D566572u && // "reVM"
+            (ULONG)hv[3] == 0x65726177u;   // "ware"
+#if SVM_ALLOW_VMWARE_NESTED_SVM
+        if (!isVmware)
+        {
+            DbgPrint("[SVM][PREFLIGHT] FAIL: hypervisor is not VMware; vendor EBX=%08X ECX=%08X EDX=%08X; VMRUN blocked\\n",
+                (ULONG)hv[1], (ULONG)hv[2], (ULONG)hv[3]);
+            return STATUS_NOT_SUPPORTED;
+        }
+        DbgPrint("[SVM][PREFLIGHT] EXPERIMENTAL: VMware hypervisor detected; nested SVM opt-in enabled; vendor EBX=%08X ECX=%08X EDX=%08X\\n",
+            (ULONG)hv[1], (ULONG)hv[2], (ULONG)hv[3]);
+#else
+        DbgPrint("[SVM][PREFLIGHT] FAIL: hypervisor-present environment; VMware nested SVM opt-in is disabled; vendor EBX=%08X ECX=%08X EDX=%08X\\n",
             (ULONG)hv[1], (ULONG)hv[2], (ULONG)hv[3]);
         return STATUS_NOT_SUPPORTED;
+#endif
     }
 
     __cpuid(cpu, (int)0x80000001);
@@ -431,6 +452,7 @@ SvmVmrunPreflight(
         return STATUS_DATATYPE_MISALIGNMENT;
 
     if (!Context->AffinityVerified || !Context->SvmAllowed ||
+        (Context->VmCr & (1ULL << 4)) != 0 || // VM_CR.SVMDIS
         !Context->VmcbVerified || !Context->NptConnected ||
         !Context->GuestMemory.Verified || !Context->Npt.Verified)
         return STATUS_INVALID_DEVICE_STATE;
