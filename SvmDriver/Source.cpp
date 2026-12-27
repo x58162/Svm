@@ -404,7 +404,7 @@ SvmVmrunPreflight(
 {
     if (Context == nullptr || Context->Vmcb == nullptr ||
         Context->Hsave == nullptr || Context->Iopm == nullptr ||
-        Context->Msrpm == nullptr ||
+        Context->Msrpm == nullptr || Context->HostStateVmcb == nullptr ||
 #if !SVM_SVM_ONLY_MODE
         Context->Npt.Pml4 == nullptr ||
 #endif
@@ -495,18 +495,22 @@ SvmVmrunPreflight(
 
     const ULONG64 vmcbPa = (ULONG64)Context->VmcbPhysicalAddress.QuadPart;
     const ULONG64 hsavePa = (ULONG64)Context->HsavePhysicalAddress.QuadPart;
-    if (vmcbPa == 0 || hsavePa == 0 || vmcbPa == hsavePa ||
+    const ULONG64 hostStateVmcbPa = (ULONG64)Context->HostStateVmcbPhysicalAddress.QuadPart;
+    if (vmcbPa == 0 || hsavePa == 0 || hostStateVmcbPa == 0 ||
+        vmcbPa == hsavePa || vmcbPa == hostStateVmcbPa || hsavePa == hostStateVmcbPa ||
         (((ULONG_PTR)Context->Vmcb) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
         (((ULONG_PTR)Context->Hsave) & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
         (vmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
         (hsavePa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        (hostStateVmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        MmGetPhysicalAddress(Context->HostStateVmcb).QuadPart != Context->HostStateVmcbPhysicalAddress.QuadPart ||
         MmGetPhysicalAddress(Context->Vmcb).QuadPart != Context->VmcbPhysicalAddress.QuadPart ||
         MmGetPhysicalAddress(Context->Hsave).QuadPart != Context->HsavePhysicalAddress.QuadPart)
         return STATUS_DATATYPE_MISALIGNMENT;
 
     if (!Context->AffinityVerified || !Context->SvmAllowed ||
         (Context->VmCr & (1ULL << 4)) != 0 || // VM_CR.SVMDIS
-        !Context->VmcbVerified ||
+        !Context->VmcbVerified || !Context->HostStateVmcbVerified ||
 #if SVM_SVM_ONLY_MODE
         Context->NptConnected ||
 #else
@@ -1339,7 +1343,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
             ExRaiseStatus(STATUS_DEVICE_NOT_READY);
         }
 
-        SvmVmrunInstructionRaw(vmcbPa);
+        SvmVmrunInstructionRaw(vmcbPa, hostStateVmcbPa);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
