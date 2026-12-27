@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <iostream>
 #include <cstring>
+#include <cstdlib>
 #include "..\\include\\SvmShared.h"
 
 static void PrintStatus(const SVM_STATUS& status)
@@ -120,9 +121,33 @@ static bool SendRequest(
 int main(int argc, char** argv)
 {
     const bool requestVmrun = (argc == 2 && std::strcmp(argv[1], "--vmrun") == 0);
-    if (argc > 2 || (argc == 2 && !requestVmrun))
+    const bool requestRangeMap =
+        (argc == 5 && std::strcmp(argv[1], "--map-range") == 0);
+    SVM_PROCESS_RANGE_REQUEST rangeRequest = {};
+    if (requestRangeMap)
     {
-        printf("Usage: SvmCommunicator.exe [--vmrun]\n");
+        char* endPid = nullptr;
+        char* endAddress = nullptr;
+        char* endLength = nullptr;
+        const unsigned long pid = std::strtoul(argv[2], &endPid, 0);
+        const unsigned long long address = std::strtoull(argv[3], &endAddress, 0);
+        const unsigned long length = std::strtoul(argv[4], &endLength, 0);
+        if (endPid == argv[2] || *endPid != '\\0' ||
+            endAddress == argv[3] || *endAddress != '\\0' ||
+            endLength == argv[4] || *endLength != '\\0' ||
+            pid == 0 || pid > MAXULONG || length == 0 || length > (SVM_PROCESS_RANGE_MAX_PAGES * 0x1000UL))
+        {
+            printf("Invalid PID, address, or length. Maximum range is %u bytes.\\n",
+                SVM_PROCESS_RANGE_MAX_PAGES * 0x1000UL);
+            return 2;
+        }
+        rangeRequest.ProcessId = (ULONG)pid;
+        rangeRequest.Address = (ULONG64)address;
+        rangeRequest.Length = (ULONG)length;
+    }
+    if (argc > 1 && !requestVmrun && !requestRangeMap)
+    {
+        printf("Usage: SvmCommunicator.exe [--vmrun] | [--map-range PID ADDRESS LENGTH]\\n");
         return 2;
     }
 
@@ -163,6 +188,40 @@ int main(int argc, char** argv)
     {
         success = SendRequest(
             hDevice, IOCTL_SVM_GET_STATUS, "VERIFY VMCB", status);
+    }
+
+    if (success && requestRangeMap)
+    {
+        DWORD bytesReturned = 0;
+        ZeroMemory(&status, sizeof(status));
+        const BOOL mapOk = DeviceIoControl(
+            hDevice,
+            IOCTL_SVM_MAP_PROCESS_RANGE,
+            &rangeRequest,
+            sizeof(rangeRequest),
+            &status,
+            sizeof(status),
+            &bytesReturned,
+            nullptr);
+        if (!mapOk)
+        {
+            printf("[FAIL] MAP PROCESS RANGE. Win32 error: %lu\\n", GetLastError());
+            success = false;
+        }
+        else if (bytesReturned != sizeof(status))
+        {
+            printf("[FAIL] MAP PROCESS RANGE. Unexpected response size: %lu\\n",
+                bytesReturned);
+            success = false;
+        }
+        else
+        {
+            printf("[OK] MAP PROCESS RANGE request accepted: PID=%lu VA=0x%llX Length=0x%X\\n",
+                rangeRequest.ProcessId,
+                (unsigned long long)rangeRequest.Address,
+                rangeRequest.Length);
+            PrintStatus(status);
+        }
     }
 
     if (success && requestVmrun)
@@ -221,9 +280,9 @@ int main(int argc, char** argv)
             }
         }
     }
-    else if (success)
+    else if (success && !requestRangeMap)
     {
-        printf("[SKIP] VMRUN not requested. Use --vmrun to opt in.\n");
+        printf("[SKIP] VMRUN not requested. Use --vmrun to opt in.\\n");
     }
 
     if (success)
