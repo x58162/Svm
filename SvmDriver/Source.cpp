@@ -2123,10 +2123,10 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return STATUS_DATATYPE_MISALIGNMENT;
     }
 
-    // The isolated Guest payload uses integer MOV/CMP/store/VMMCALL/HLT only.
-    // It does not access VMLOAD-managed segment/syscall state, SIMD, or FPU.
-    // The raw wrapper therefore leaves Windows segment state untouched and
-    // brackets only the VMRUN transition with CLGI/STGI.
+    // The isolated Guest payload uses integer MOV/CMP/store/VMMCALL/HLT only
+    // and does not access SIMD/FPU state. The assembly wrapper snapshots the
+    // host's VMLOAD-managed segment/syscall state with VMSAVE and restores it
+    // with VMLOAD immediately after VMEXIT, before restoring CR2 and STGI.
     context->Vmcb->Control.ExitCode = 0;
     context->Vmcb->Control.ExitInfo1 = 0;
     context->Vmcb->Control.ExitInfo2 = 0;
