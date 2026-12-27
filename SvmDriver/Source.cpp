@@ -1440,6 +1440,146 @@ static NTSTATUS PrepareProcessValueSnapshot(
 #endif
 }
 
+// Re-enter the same Guest exactly once after an NPT write fault has been
+// resolved. The VMCB RIP is intentionally left at the faulting instruction;
+// TlbControl=1 forces a fresh translation after the NPT leaf becomes writable.
+static NTSTATUS RunGuestReentryOnce(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
+{
+    if (Context == nullptr || Context->Vmcb == nullptr ||
+        Context->Hsave == nullptr || Context->HostStateVmcb == nullptr ||
+        !Context->AffinityVerified || !Context->NptConnected)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    GROUP_AFFINITY targetAffinity = {};
+    GROUP_AFFINITY previousAffinity = {};
+    PROCESSOR_NUMBER currentProcessor = {};
+    targetAffinity.Group = Context->ProcessorNumber.Group;
+    targetAffinity.Mask = ((KAFFINITY)1) << Context->ProcessorNumber.Number;
+    KeSetSystemGroupAffinityThread(&targetAffinity, &previousAffinity);
+    KeGetCurrentProcessorNumberEx(&currentProcessor);
+    if (currentProcessor.Group != Context->ProcessorNumber.Group ||
+        currentProcessor.Number != Context->ProcessorNumber.Number)
+    {
+        KeRevertToUserGroupAffinityThread(&previousAffinity);
+        return STATUS_UNSUCCESSFUL;
+    }
+
+    ULONG64 originalEfer = 0, originalHsavePa = 0, vmCr = 0;
+    NTSTATUS status = STATUS_SUCCESS;
+    __try
+    {
+        originalEfer = __readmsr(0xC0000080);
+        originalHsavePa = __readmsr(0xC0010117);
+        vmCr = __readmsr(0xC0010114);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        status = GetExceptionCode();
+    }
+    if (!NT_SUCCESS(status))
+    {
+        KeRevertToUserGroupAffinityThread(&previousAffinity);
+        return status;
+    }
+    if ((vmCr & (1ULL << 4)) != 0 || (originalEfer & (1ULL << 12)) != 0)
+    {
+        KeRevertToUserGroupAffinityThread(&previousAffinity);
+        return STATUS_DEVICE_BUSY;
+    }
+
+    const ULONG64 vmcbPa = (ULONG64)Context->VmcbPhysicalAddress.QuadPart;
+    const ULONG64 hsavePa = (ULONG64)Context->HsavePhysicalAddress.QuadPart;
+    const ULONG64 hostStateVmcbPa =
+        (ULONG64)Context->HostStateVmcbPhysicalAddress.QuadPart;
+    if (vmcbPa == 0 || hsavePa == 0 || hostStateVmcbPa == 0 ||
+        (vmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        (hsavePa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0 ||
+        (hostStateVmcbPa & (SVM_VMCB_PAGE_ALIGN - 1)) != 0)
+    {
+        KeRevertToUserGroupAffinityThread(&previousAffinity);
+        return STATUS_DATATYPE_MISALIGNMENT;
+    }
+
+    // Preserve the faulting Guest RIP and register state. Reset only exit
+    // metadata and force a full TLB flush before retrying the Guest store.
+    Context->Vmcb->Control.ExitCode = 0;
+    Context->Vmcb->Control.ExitInfo1 = 0;
+    Context->Vmcb->Control.ExitInfo2 = 0;
+    Context->Vmcb->Control.ExitInterruptInfo = 0;
+    Context->Vmcb->Control.NextRip = 0;
+    Context->Vmcb->Control.TlbControl = 1;
+    Context->Vmcb->Control.VmcbCleanBits = 0;
+    KeMemoryBarrier();
+
+    const ULONG64 hostCr2 = __readcr2();
+    BOOLEAN hsaveWritten = FALSE, eferWritten = FALSE;
+    NTSTATUS entryException = STATUS_SUCCESS;
+    NTSTATUS restoreException = STATUS_SUCCESS;
+    KIRQL oldIrql = PASSIVE_LEVEL;
+    KeRaiseIrql(DISPATCH_LEVEL, &oldIrql);
+    __try
+    {
+        __writemsr(0xC0010117, hsavePa);
+        hsaveWritten = TRUE;
+        if (__readmsr(0xC0010117) != hsavePa)
+            ExRaiseStatus(STATUS_DATA_ERROR);
+
+        __writemsr(0xC0000080, originalEfer | (1ULL << 12));
+        eferWritten = TRUE;
+        KeMemoryBarrier();
+
+        PROCESSOR_NUMBER entryProcessor = {};
+        KeGetCurrentProcessorNumberEx(&entryProcessor);
+        if (entryProcessor.Group != Context->ProcessorNumber.Group ||
+            entryProcessor.Number != Context->ProcessorNumber.Number ||
+            (__readmsr(0xC0000080) & (1ULL << 12)) == 0 ||
+            __readmsr(0xC0010117) != hsavePa)
+            ExRaiseStatus(STATUS_DEVICE_NOT_READY);
+
+        SvmVmrunInstructionRaw(vmcbPa, hostStateVmcbPa);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER)
+    {
+        entryException = GetExceptionCode();
+        __try { SvmStgiRaw(); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { entryException = GetExceptionCode(); }
+    }
+
+    SvmWriteCr2Raw(hostCr2);
+    if (hsaveWritten)
+    {
+        __try { __writemsr(0xC0010117, originalHsavePa); }
+        __except (EXCEPTION_EXECUTE_HANDLER) { restoreException = GetExceptionCode(); }
+    }
+    if (eferWritten)
+    {
+        __try { __writemsr(0xC0000080, originalEfer); }
+        __except (EXCEPTION_EXECUTE_HANDLER)
+        {
+            if (NT_SUCCESS(restoreException))
+                restoreException = GetExceptionCode();
+        }
+    }
+    KeMemoryBarrier();
+    KeLowerIrql(oldIrql);
+
+    ULONG64 restoredEfer = 0, restoredHsavePa = 0;
+    __try
+    {
+        restoredEfer = __readmsr(0xC0000080);
+        restoredHsavePa = __readmsr(0xC0010117);
+    }
+    __except (EXCEPTION_EXECUTE_HANDLER) { status = GetExceptionCode(); }
+
+    KeRevertToUserGroupAffinityThread(&previousAffinity);
+    if (!NT_SUCCESS(restoreException)) return restoreException;
+    if (!NT_SUCCESS(entryException)) return entryException;
+    if (!NT_SUCCESS(status)) return status;
+    if (restoredEfer != originalEfer || restoredHsavePa != originalHsavePa)
+        return STATUS_DATA_ERROR;
+    return STATUS_SUCCESS;
+}
+
 // Execute the deterministic VMMCALL payload on one pinned logical CPU.
 // This is deliberately opt-in through IOCTL_SVM_RUN_VMRUN; DriverEntry and
 // resource allocation never enter SVM. The caller holds g_VmcbMutex at PASSIVE_LEVEL.
@@ -1778,24 +1918,37 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
             return STATUS_DATA_ERROR;
         }
 
-        // First-stage NPF handling: emulate the faulting 32-bit store in the
-        // private Shadow page from Host context. The Guest has exited and is
-        // NOT resumed in this stage; the original process page remains pinned
-        // and untouched. A later stage will add a bounded Guest re-entry path.
-        *(volatile ULONG*)((PUCHAR)context->GuestMemory.TestShadowPage +
-            context->LastNptValueOffset) = context->GuestMemory.TestReplacementValue;
-        KeMemoryBarrier();
-
-        const ULONG shadowAfterHandler = *(volatile ULONG*)(
-            (PUCHAR)context->GuestMemory.TestShadowPage + context->LastNptValueOffset);
-        const ULONG originalAfterHandler = *(volatile ULONG*)(
-            (PUCHAR)context->TargetPageSystemVa + context->LastNptValueOffset);
-        if (shadowAfterHandler != context->GuestMemory.TestReplacementValue ||
-            originalAfterHandler != context->GuestMemory.TestExpectedValue)
+        // Retry the faulting Guest store after the NPT leaf is writable.
+        // The VMCB RIP remains at the MOV instruction; one bounded re-entry
+        // lets that instruction complete before the Guest reaches VMMCALL.
+        status = RunGuestReentryOnce(context);
+        if (!NT_SUCCESS(status))
         {
-            DbgPrint("[SVM][NPF][HANDLER][FAIL] Shadow=%lu expected=%lu Original=%lu expected=%lu\\n",
-                shadowAfterHandler, context->GuestMemory.TestReplacementValue,
-                originalAfterHandler, context->GuestMemory.TestExpectedValue);
+            DbgPrint("[SVM][NPF][RESUME][FAIL] Guest re-entry failed: 0x%08X\\n", status);
+            return status;
+        }
+
+        ULONG64 resumedGuestNextRip = 0;
+        status = SvmVmcbValidateVmmcallExit(context->Vmcb, &resumedGuestNextRip);
+        if (!NT_SUCCESS(status))
+        {
+            DbgPrint("[SVM][NPF][RESUME][FAIL] Expected VMMCALL after retry; ExitCode=0x%llX RIP=0x%llX NextRIP=0x%llX status=0x%08X\\n",
+                (unsigned long long)context->Vmcb->Control.ExitCode,
+                (unsigned long long)context->Vmcb->StateSave.Rip,
+                (unsigned long long)context->Vmcb->Control.NextRip, status);
+            return status;
+        }
+
+        const ULONG shadowAfterResume = *(volatile ULONG*)(
+            (PUCHAR)context->GuestMemory.TestShadowPage + context->LastNptValueOffset);
+        const ULONG originalAfterResume = *(volatile ULONG*)(
+            (PUCHAR)context->TargetPageSystemVa + context->LastNptValueOffset);
+        if (shadowAfterResume != context->GuestMemory.TestReplacementValue ||
+            originalAfterResume != context->GuestMemory.TestExpectedValue)
+        {
+            DbgPrint("[SVM][NPF][RESUME][FAIL] Guest Shadow=%lu expected=%lu Original=%lu expected=%lu\\n",
+                shadowAfterResume, context->GuestMemory.TestReplacementValue,
+                originalAfterResume, context->GuestMemory.TestExpectedValue);
             return STATUS_DATA_ERROR;
         }
 
@@ -1803,17 +1956,16 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         context->NptFaultInfo1 = exitInfo1;
         context->NptFaultGpa = exitGpa;
         context->NptFaultGuestRip = guestRip;
-        context->LastNptShadowValue = shadowAfterHandler;
-        context->LastNptOriginalValue = originalAfterHandler;
+        context->LastNptShadowValue = shadowAfterResume;
+        context->LastNptOriginalValue = originalAfterResume;
         context->VmrunPassed = TRUE;
 
-        SVM_EVENT("[SVM][NPF] PASS CPU G%u:N%u ExitCode=0x%llX Info1=0x%llX Write=YES GPA=0x%llX GuestRIP=0x%llX; HostEmulatedShadowWrite=%lu OriginalAtVA=%lu unchanged; GuestResume=NOT_YET; Host MSR restore PASS\\n",
+        SVM_EVENT("[SVM][NPF][RESUME] PASS CPU G%u:N%u NPF-RIP=0x%llX GuestStore=%lu OriginalAtVA=%lu unchanged; ReExit=VMMCALL GuestRAX=0x%llX NextRIP=0x%llX; Host MSR restore PASS\\n",
             context->ProcessorNumber.Group, context->ProcessorNumber.Number,
-            (unsigned long long)context->Vmcb->Control.ExitCode,
-            (unsigned long long)exitInfo1,
-            (unsigned long long)exitGpa,
             (unsigned long long)guestRip,
-            shadowAfterHandler, originalAfterHandler);
+            shadowAfterResume, originalAfterResume,
+            (unsigned long long)context->Vmcb->StateSave.Rax,
+            (unsigned long long)resumedGuestNextRip);
         return STATUS_SUCCESS;
     }
 #endif
