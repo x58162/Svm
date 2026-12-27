@@ -2532,7 +2532,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
             originalSnapshotValue, shadowValue);
     }
 
-    DbgPrint("[SVM][NPT][PROCESS] PASS: Guest VA=0x%llX read=%lu; NPT GPA=0x%llX -> Shadow HPA=0x%llX write=%lu; original snapshot=%lu unchanged\n",
+    DbgPrint("[SVM][NPT][TEST] PASS: Guest VA=0x%llX read=%lu; NPT GPA=0x%llX -> Shadow HPA=0x%llX write=%lu; original snapshot=%lu unchanged\n",
         (unsigned long long)context->GuestMemory.TestDataGva,
         expectedValue,
         (unsigned long long)context->GuestMemory.TestDataGpa,
