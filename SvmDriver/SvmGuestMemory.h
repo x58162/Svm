@@ -18,7 +18,7 @@
 
 // Guest smoke-test payload: MOV EAX, signature; VMMCALL; HLT; short self-loop.
 #define SVM_GUEST_TEST_SIGNATURE  0x314D5653UL /* "SVM1" */
-#define SVM_GUEST_TEST_PAYLOAD_SIZE 44
+#define SVM_GUEST_TEST_PAYLOAD_SIZE 54
 
 typedef struct DECLSPEC_ALIGN(0x1000) _SVM_GUEST_PAGE_TABLE
 {
