@@ -8,6 +8,7 @@
 #include <CommCtrl.h>
 #include <cstdint>
 #include <cwchar>
+#include <cwctype>
 #include <climits>
 #include <cerrno>
 #include <utility>
@@ -314,6 +315,7 @@ void WriteHit(){
  Status(L"寫入並讀回驗證成功：地址值="+Display(verify.data())+L"。這是一般程序記憶體寫入。");
 }
 
+HWND Label(HWND p,const wchar_t*s,int x,int y,int w);
 std::wstring MonitorDllPath(){
  wchar_t path[MAX_PATH]{};DWORD n=GetModuleFileNameW(nullptr,path,MAX_PATH);if(!n||n>=MAX_PATH)return L"";
  std::wstring p(path);auto slash=p.find_last_of(L"\\/");if(slash==std::wstring::npos)return L"";
