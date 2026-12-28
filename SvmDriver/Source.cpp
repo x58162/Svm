@@ -2519,10 +2519,10 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         *(volatile ULONG*)((PUCHAR)context->GuestMemory.TestOriginalPage + pageOffset);
     const ULONG expectedValue = context->GuestMemory.TestExpectedValue;
     const ULONG replacementValue = context->GuestMemory.TestReplacementValue;
-    // Standalone VMRUN uses an isolated fixture: Original=100, Shadow=999.
+    // Standalone VMRUN uses an isolated fixture: Original=25, Shadow starts at 25.
     // Process-backed runs snapshot the target value into TestOriginalPage.
     const ULONG originalExpectedValue =
-        (context->TargetPageMdl != nullptr) ? expectedValue : 100;
+        (context->TargetPageMdl != nullptr) ? expectedValue : 25;
     if (shadowValue != replacementValue ||
         originalSnapshotValue != originalExpectedValue)
     {
