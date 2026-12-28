@@ -3190,6 +3190,13 @@ static NTSTATUS DispatchDeviceControl(
     }
     else if (controlCode == IOCTL_SVM_RUN_PROCESS_VALUE)
     {
+#if !SVM_ENABLE_EXPERIMENTAL_VMRUN
+        // Reject before touching a caller-selected process address. With the
+        // hardware-entry gate closed, preparing/pinning a target page cannot
+        // lead to a Guest run and only creates unnecessary kernel state.
+        status = STATUS_NOT_SUPPORTED;
+        SVM_EVENT("[SVM][NPT][PROCESS] Rejected before snapshot: experimental VMRUN gate is disabled\\n");
+#else
         if (g_ProcessorContextCount == 0 || SVM_SVM_ONLY_MODE)
             status = STATUS_DEVICE_NOT_READY;
         else
@@ -3207,6 +3214,7 @@ static NTSTATUS DispatchDeviceControl(
             // change, including failures partway through snapshot preparation.
             ReleaseTargetProcessPage(&g_ProcessorContexts[0]);
         }
+#endif
     }
     else if (controlCode == IOCTL_SVM_MAP_PROCESS_RANGE)
     {
