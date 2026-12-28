@@ -16,6 +16,10 @@ Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "NptLab", "NptLab\NptLab.vcx
 EndProject
 Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "MemoryLab", "MemoryLab\MemoryLab.vcxproj", "{D13F46D8-69B8-49C2-91E4-ED1B7B1F0A13}"
 EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "MemoryLabHook32", "MemoryLab\MemoryLabHook32.vcxproj", "{C6D0B1C5-54C4-4A31-97A5-0B4E6C01A51E}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "MemoryLabInjector32", "MemoryLab\MemoryLabInjector32.vcxproj", "{A72D04A8-91E3-4E32-B8AB-84C27A77C8F2}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|ARM = Debug|ARM
@@ -28,6 +32,14 @@ Global
 		Release|x86 = Release|x86
 	EndGlobalSection
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{C6D0B1C5-54C4-4A31-97A5-0B4E6C01A51E}.Debug|x64.ActiveCfg = Debug|Win32
+		{C6D0B1C5-54C4-4A31-97A5-0B4E6C01A51E}.Debug|x64.Build.0 = Debug|Win32
+		{C6D0B1C5-54C4-4A31-97A5-0B4E6C01A51E}.Release|x64.ActiveCfg = Release|Win32
+		{C6D0B1C5-54C4-4A31-97A5-0B4E6C01A51E}.Release|x64.Build.0 = Release|Win32
+		{A72D04A8-91E3-4E32-B8AB-84C27A77C8F2}.Debug|x64.ActiveCfg = Debug|Win32
+		{A72D04A8-91E3-4E32-B8AB-84C27A77C8F2}.Debug|x64.Build.0 = Debug|Win32
+		{A72D04A8-91E3-4E32-B8AB-84C27A77C8F2}.Release|x64.ActiveCfg = Release|Win32
+		{A72D04A8-91E3-4E32-B8AB-84C27A77C8F2}.Release|x64.Build.0 = Release|Win32
 		{D13F46D8-69B8-49C2-91E4-ED1B7B1F0A13}.Debug|x64.ActiveCfg = Debug|x64
 		{D13F46D8-69B8-49C2-91E4-ED1B7B1F0A13}.Debug|x64.Build.0 = Debug|x64
 		{D13F46D8-69B8-49C2-91E4-ED1B7B1F0A13}.Release|x64.ActiveCfg = Release|x64
