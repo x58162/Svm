@@ -51,7 +51,6 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="MemoryLab.cpp" />
-    <ClCompile Include="MemoryLabHook.cpp" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="MemoryLabHook.vcxproj">
