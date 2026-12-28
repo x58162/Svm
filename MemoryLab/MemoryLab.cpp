@@ -185,7 +185,7 @@ void RunNptTest(){
  DWORD runError=ok?ERROR_SUCCESS:GetLastError();
  if(ok){
   if(result.NptEnabled&&result.NptTestPassed&&result.GuestReadValue==999&&result.ShadowWriteValue==777&&result.OriginalValue==100){
-   Status(L"NPT PASS：Guest 讀取 999、Shadow 寫入 777、Original 保持 100。");
+   Status(L"隔離 Guest NPT PASS：Guest 讀取 999、Shadow 寫入 777、Host Original 保持 100；不代表目標程序執行緒已改讀影子頁。");
   }else{
    Status(L"VMRUN 已返回，但 NPT 結果未通過或此 Driver 不是 NPT 模式。");
   }
@@ -237,9 +237,9 @@ void RunNptProcessValueTest(){
  BOOL ok=DeviceIoControl(d,IOCTL_SVM_RUN_PROCESS_VALUE,&request,sizeof(request),&result,sizeof(result),&bytes,nullptr);
  DWORD error=ok?ERROR_SUCCESS:GetLastError();
  if(ok&&result.NptTestPassed&&result.GuestReadValue==expected&&result.ShadowWriteValue==(ULONG)replacement&&result.OriginalValue==expected){
-  std::wostringstream message;message<<L"DUAL NPT READ PASS：PID "<<targetPid<<L"；Guest Original="<<result.GuestReadValue<<L"；Guest Shadow="<<result.ShadowWriteValue<<L"；Host Original="<<result.OriginalValue<<L"（原始頁未變）。";Status(message.str());
+  std::wostringstream message;message<<L"隔離 Guest 雙視圖 PASS：目標 PID "<<targetPid<<L" 的頁面已作為測試輸入；Guest Original="<<result.GuestReadValue<<L"；Guest Shadow="<<result.ShadowWriteValue<<L"；Host Original="<<result.OriginalValue<<L"。注意：目標程序本身未在 Guest 執行，遊戲讀取仍是原始視圖。";Status(message.str());
  }else{
-  std::wostringstream message;message<<L"DUAL NPT READ FAILED：Win32="<<error<<L" Passed="<<result.NptTestPassed<<L" GuestOriginal="<<result.GuestReadValue<<L" GuestShadow="<<result.ShadowWriteValue<<L" HostOriginal="<<result.OriginalValue<<L" Expected="<<expected<<L" Replacement="<<replacement;Status(message.str());
+  std::wostringstream message;message<<L"隔離 Guest 雙視圖測試失敗：Win32="<<error<<L" Passed="<<result.NptTestPassed<<L" GuestOriginal="<<result.GuestReadValue<<L" GuestShadow="<<result.ShadowWriteValue<<L" HostOriginal="<<result.OriginalValue<<L" Expected="<<expected<<L" Replacement="<<replacement;Status(message.str());
  }
  if(ownAllocation){SVM_STATUS ignored{};DeviceIoControl(d,IOCTL_SVM_FREE_VMCB,nullptr,0,&ignored,sizeof(ignored),&bytes,nullptr);}
  CloseHandle(d);
@@ -323,7 +323,7 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   Label(h,L"再次條件",12,88,60);hFilter=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,75,84,125,150,h,(HMENU)C_FILTER,nullptr,nullptr);
   const wchar_t*fs[]={L"精確數值",L"已變更",L"未變更",L"增加",L"減少"};for(auto s:fs)SendMessageW(hFilter,CB_ADDSTRING,0,(LPARAM)s);SendMessageW(hFilter,CB_SETCURSEL,0,0);
   Button(h,L"再次掃描",C_NEXT,210,83,90);Label(h,L"寫入",316,88,38);hWrite=CreateWindowW(L"EDIT",L"999",WS_CHILD|WS_VISIBLE|WS_BORDER,354,84,75,25,h,(HMENU)C_WRITEVAL,nullptr,nullptr);
-  Button(h,L"寫入選取",C_WRITE,438,83,90);Button(h,L"NPT影子測試",C_NPTVALUE,536,83,110);Button(h,L"NPT映射頁",C_NPTMAP,675,10,110);Button(h,L"解除 NPT 映射",C_NPTUNMAP,675,83,110);
+  Button(h,L"寫入選取",C_WRITE,438,83,90);Button(h,L"隔離 Guest 測試",C_NPTVALUE,536,83,110);Button(h,L"NPT映射頁",C_NPTMAP,675,10,110);Button(h,L"解除 NPT 映射",C_NPTUNMAP,675,83,110);
   Label(h,L"指定地址",12,124,48);hAddress=CreateWindowW(L"EDIT",L"0x",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,64,120,210,25,h,(HMENU)C_ADDRESS,nullptr,nullptr);Button(h,L"查詢地址",C_ADDRSEARCH,284,119,90);
   hList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,12,154,760,373,h,(HMENU)C_LIST,nullptr,nullptr);
   ListView_SetExtendedListViewStyle(hList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
