@@ -334,6 +334,60 @@ SvmGuestMemoryMapPage(
 }
 
 NTSTATUS
+SvmGuestMemoryUnmapPage(
+    _Inout_ PSVM_GUEST_MEMORY_CONTEXT Context,
+    _Inout_ PSVM_NPT_CONTEXT Npt,
+    _In_ ULONG64 GuestVirtualAddress
+    )
+{
+    if (Context == nullptr || Npt == nullptr || !Context->Verified ||
+        Context->IdentityMap || !Npt->Verified ||
+        (GuestVirtualAddress & (SVM_GUEST_PAGE_SIZE - 1)) != 0 ||
+        GuestVirtualAddress > 0x00007FFFFFFFFFFFULL)
+        return STATUS_INVALID_PARAMETER;
+
+    const ULONG i4 = (ULONG)((GuestVirtualAddress >> 39) & 0x1FF);
+    const ULONG i3 = (ULONG)((GuestVirtualAddress >> 30) & 0x1FF);
+    const ULONG i2 = (ULONG)((GuestVirtualAddress >> 21) & 0x1FF);
+    const ULONG i1 = (ULONG)((GuestVirtualAddress >> 12) & 0x1FF);
+
+    const ULONG64 e4 = Context->Pml4->Entry[i4];
+    if ((e4 & SVM_GUEST_PTE_PRESENT) == 0)
+        return STATUS_NOT_FOUND;
+    PSVM_GUEST_PAGE_TABLE pdpt = SvmGuestFindTableByGpa(
+        Context, e4 & SVM_GUEST_ADDRESS_MASK);
+    if (pdpt == nullptr) return STATUS_NOT_SUPPORTED;
+
+    const ULONG64 e3 = pdpt->Entry[i3];
+    if ((e3 & SVM_GUEST_PTE_PRESENT) == 0)
+        return STATUS_NOT_FOUND;
+    PSVM_GUEST_PAGE_TABLE pd = SvmGuestFindTableByGpa(
+        Context, e3 & SVM_GUEST_ADDRESS_MASK);
+    if (pd == nullptr) return STATUS_NOT_SUPPORTED;
+
+    const ULONG64 e2 = pd->Entry[i2];
+    if ((e2 & SVM_GUEST_PTE_PRESENT) == 0)
+        return STATUS_NOT_FOUND;
+    PSVM_GUEST_PAGE_TABLE pt = SvmGuestFindTableByGpa(
+        Context, e2 & SVM_GUEST_ADDRESS_MASK);
+    if (pt == nullptr) return STATUS_NOT_SUPPORTED;
+
+    const ULONG64 pte = pt->Entry[i1];
+    if ((pte & SVM_GUEST_PTE_PRESENT) == 0)
+        return STATUS_NOT_FOUND;
+
+    NTSTATUS status = SvmNptUnmapPage(
+        Npt, pte & SVM_GUEST_ADDRESS_MASK);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    pt->Entry[i1] = 0;
+    KeMemoryBarrier();
+    return (pt->Entry[i1] == 0) ? STATUS_SUCCESS : STATUS_DATA_ERROR;
+}
+
+
+NTSTATUS
 SvmGuestMemoryVerifyPageMapping(
     _In_ const SVM_GUEST_MEMORY_CONTEXT* Context,
     _In_ const SVM_NPT_CONTEXT* Npt,
