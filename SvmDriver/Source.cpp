@@ -2514,6 +2514,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         }
         context->LastGuestOriginalRead = guestOriginalRead;
         context->LastGuestShadowRead = guestShadowRead;
+        context->LastNptOriginalValue = pinnedOriginal;
         context->VmrunPassed = TRUE;
         SVM_EVENT("[SVM][NPT][DUALREAD] PASS GuestOriginal=%lu GuestShadow=%lu HostOriginal=%lu; one VMRUN, two GPA->HPA mappings\n",
             guestOriginalRead, guestShadowRead, pinnedOriginal);
@@ -3082,12 +3083,11 @@ static NTSTATUS DispatchDeviceControl(
             const SVM_PROCESSOR_CONTEXT* nptContext = &g_ProcessorContexts[0];
             if (nptContext->VmrunExecuted)
                 result->NptTestExecuted = 1;
-            if (nptContext->DualReadTestEnabled && nptContext->VmrunPassed &&
-                nptContext->TargetPageSystemVa != nullptr)
+            if (nptContext->DualReadTestEnabled && nptContext->VmrunPassed)
             {
-                const ULONG hostOriginal = *(volatile ULONG*)(
-                    (PUCHAR)nptContext->TargetPageSystemVa +
-                    nptContext->LastNptValueOffset);
+                // The process MDL is released before the IOCTL result is copied;
+                // report the host-side Original value captured during Guest exit.
+                const ULONG hostOriginal = nptContext->LastNptOriginalValue;
                 result->GuestReadValue = nptContext->LastGuestOriginalRead;
                 result->ShadowWriteValue = nptContext->LastGuestShadowRead;
                 result->OriginalValue = hostOriginal;
