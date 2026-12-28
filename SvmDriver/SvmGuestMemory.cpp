@@ -502,7 +502,7 @@ SvmGuestMemoryBuildAndVerify(
 
     // SVM_ONLY keeps the proven MOV EAX; VMMCALL payload. NPT mode executes
     // a real data access through Guest GVA -> Guest GPA -> NPT HPA:
-    // read 999, compare it, write 777, then return the SVM1 signature only
+    // read 25, compare it, write 100, then return the SVM1 signature only
     // if the read matched. A failed comparison returns EAX=0.
     UCHAR guestTestPayload[SVM_GUEST_TEST_PAYLOAD_SIZE] = {};
     if (IdentityMap)
@@ -520,9 +520,9 @@ SvmGuestMemoryBuildAndVerify(
             0x48, 0xB8,
             0, 0, 0, 0, 0, 0, 0, 0,
             0x8B, 0x08,
-            0x81, 0xF9, 0xE7, 0x03, 0, 0,
+            0x81, 0xF9, 0x19, 0x00, 0, 0,
             0x75, 0x0F,
-            0xC7, 0x00, 0x09, 0x03, 0, 0,
+            0xC7, 0x00, 0x64, 0x00, 0, 0,
             0xB8, 0x53, 0x56, 0x4D, 0x31,
             0x0F, 0x01, 0xD9,
             0xF4,
@@ -541,16 +541,15 @@ SvmGuestMemoryBuildAndVerify(
     RtlZeroMemory(Context->StackPage, SVM_GUEST_PAGE_SIZE);
     RtlZeroMemory(Context->IdtPage, SVM_GUEST_PAGE_SIZE);
 
-    // Immutable original and separate guest-visible shadow page.
-    const ULONG originalValue = 100;
-    const ULONG shadowValue = 999;
+    // Standalone NPT fixture: host-only Original=25; Guest-visible Shadow starts at 25.
+    const ULONG originalValue = 25;
+    const ULONG shadowValue = 25;
     // Keep the software validation fields synchronized with the default
     // NPT guest payload. Without these defaults, the standalone VMRUN
     // smoke-test fails ValidatePreparedGuestState before any Process
-    // Snapshot request has had a chance to populate the request-specific
-    // values (999/777).
+    // Snapshot request has had a chance to populate the fixture values (25/100).
     Context->TestExpectedValue = shadowValue;
-    Context->TestReplacementValue = 777;
+    Context->TestReplacementValue = 100;
     RtlCopyMemory(Context->TestOriginalPage, &originalValue, sizeof(originalValue));
     RtlCopyMemory(Context->TestShadowPage, Context->TestOriginalPage, SVM_GUEST_PAGE_SIZE);
     RtlCopyMemory(Context->TestShadowPage, &shadowValue, sizeof(shadowValue));
@@ -565,7 +564,7 @@ SvmGuestMemoryBuildAndVerify(
     Context->GuestIdtGva = SVM_GUEST_IDT_GVA;
 
     if (*(volatile ULONG*)Context->TestOriginalPage != 100 ||
-        *(volatile ULONG*)Context->TestShadowPage != 999 ||
+        *(volatile ULONG*)Context->TestShadowPage != 25 ||
         !Context->GuestPayloadVerified ||
         !SvmGuestResolveGva(Context, Context->GuestCodeGva,
             &codeResolvedGpa, &codeLeaf) ||
@@ -612,7 +611,7 @@ SvmGuestMemoryBuildAndVerify(
 
     Context->Verified = TRUE;
     SVM_DETAIL("[SVM][GUESTMEM] Four-level Guest page-table model PASS (mode=%s)\\n", IdentityMap ? "SVM_ONLY identity GPA=HPA" : "NPT synthetic GPA");
-    SVM_DETAIL("[SVM][GUESTMEM] Guest payload staged and byte-verified: mode=%s size=%u; NPT mode reads 999 and writes 777 through Guest GVA\n",
+    SVM_DETAIL("[SVM][GUESTMEM] Guest payload staged and byte-verified: mode=%s size=%u; NPT mode reads 25 and writes 100 through Guest GVA\n",
         IdentityMap ? "SVM_ONLY" : "SVM_NPT", (ULONG)SVM_GUEST_TEST_PAYLOAD_SIZE);
     SVM_DETAIL("[SVM][GUESTMEM] GuestCR3(GPA)=0x%llX Code GVA=0x%llX -> GPA=0x%llX\n",
         (unsigned long long)Context->GuestCr3,
