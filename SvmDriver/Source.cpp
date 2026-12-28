@@ -95,6 +95,9 @@ typedef struct _SVM_PROCESSOR_CONTEXT
     ULONG64 LastNptValueOffset;
     ULONG LastNptShadowValue;
     ULONG LastNptOriginalValue;
+    BOOLEAN DualReadTestEnabled;
+    ULONG LastGuestOriginalRead;
+    ULONG LastGuestShadowRead;
 } SVM_PROCESSOR_CONTEXT, *PSVM_PROCESSOR_CONTEXT;
 
 static SVM_PROCESSOR_CONTEXT g_ProcessorContexts[SVM_MAX_PROCESSORS] = {};
@@ -218,6 +221,9 @@ static VOID FreeProcessorContexts()
         context->LastNptValueOffset = 0;
         context->LastNptShadowValue = 0;
         context->LastNptOriginalValue = 0;
+        context->DualReadTestEnabled = FALSE;
+        context->LastGuestOriginalRead = 0;
+        context->LastGuestShadowRead = 0;
         RtlZeroMemory(&context->ProcessorNumber, sizeof(context->ProcessorNumber));
     }
     g_ProcessorContextCount = 0;
@@ -1464,6 +1470,9 @@ static NTSTATUS PrepareProcessValueSnapshot(
     Context->NptFaultInfo1 = 0;
     Context->NptFaultGpa = 0;
     Context->NptFaultGuestRip = 0;
+    Context->DualReadTestEnabled = FALSE;
+    Context->LastGuestOriginalRead = 0;
+    Context->LastGuestShadowRead = 0;
     ReleaseTargetProcessPage(Context);
 
     PEPROCESS targetProcess = nullptr;
@@ -1547,53 +1556,91 @@ static NTSTATUS PrepareProcessValueSnapshot(
             (Context->GuestMemory.TestDataGpa & SVM_GUEST_ADDRESS_MASK))
         return STATUS_DATA_ERROR;
 
-    // Keep a complete page snapshot, then make the Guest-visible shadow page
-    // an independent copy. Guest writes cannot reach the target process page.
+    // Copy the source page into an independent Shadow, then stage the
+    // replacement only in Shadow. Guest reads both the pinned Original HPA
+    // and Shadow HPA through separate GPA->HPA NPT mappings in one VMRUN.
     RtlCopyMemory(Context->GuestMemory.TestShadowPage,
         Context->GuestMemory.TestOriginalPage, SVM_GUEST_PAGE_SIZE);
+    *(volatile ULONG*)((PUCHAR)Context->GuestMemory.TestShadowPage + pageOffset) =
+        Request->ReplacementValue;
 
-    UCHAR* code = (UCHAR*)Context->GuestMemory.CodePage;
-    RtlCopyMemory(code + 2, &Request->Address, sizeof(Request->Address));
-    RtlCopyMemory(code + 14, &Request->ExpectedValue, sizeof(ULONG));
-    RtlCopyMemory(code + 22, &Request->ReplacementValue, sizeof(ULONG));
+    const ULONG64 originalGuestVa = 0x0000000040000000ULL;
+    const ULONG64 shadowGuestVa = originalGuestVa + SVM_GUEST_PAGE_SIZE;
+    ULONG64 originalGuestPa = 0;
+    ULONG64 shadowGuestPa = 0;
+    status = SvmGuestMemoryReserveGpa(&Context->GuestMemory, &originalGuestPa);
+    if (NT_SUCCESS(status))
+        status = SvmGuestMemoryReserveGpa(&Context->GuestMemory, &shadowGuestPa);
+    PHYSICAL_ADDRESS originalHostPa = MmGetPhysicalAddress(targetSystemVa);
+    if (NT_SUCCESS(status))
+    {
+        status = SvmGuestMemoryMapPage(
+            &Context->GuestMemory, &Context->Npt,
+            originalGuestVa, originalGuestPa, originalHostPa,
+            SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX);
+    }
+    if (NT_SUCCESS(status))
+    {
+        status = SvmGuestMemoryMapPage(
+            &Context->GuestMemory, &Context->Npt,
+            shadowGuestVa, shadowGuestPa, Context->GuestMemory.TestShadowHostPa,
+            SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE |
+                SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX);
+    }
+    if (!NT_SUCCESS(status))
+    {
+        ReleaseTargetProcessPage(Context);
+        return status;
+    }
+
+    // Guest payload:
+    //   ECX = dword [pinned Original mapping + page offset]
+    //   EDX = dword [private Shadow mapping + page offset]
+    //   EAX = SVM1; VMMCALL
+    static const UCHAR dualReadPayload[] = {
+        0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, original GVA
+        0x8B, 0x08,                   // mov ecx, [rax]
+        0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, shadow GVA
+        0x8B, 0x10,                   // mov edx, [rax]
+        0xB8, 0x53, 0x56, 0x4D, 0x31,// mov eax, SVM1
+        0x0F, 0x01, 0xD9,             // vmmcall
+        0xF4                          // hlt
+    };
+    RtlCopyMemory(Context->GuestMemory.CodePage,
+        dualReadPayload, sizeof(dualReadPayload));
+    const ULONG64 originalReadAddress = originalGuestVa + pageOffset;
+    const ULONG64 shadowReadAddress = shadowGuestVa + pageOffset;
+    RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 2,
+        &originalReadAddress, sizeof(originalReadAddress));
+    RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 14,
+        &shadowReadAddress, sizeof(shadowReadAddress));
+
     Context->GuestMemory.TestDataGva = Request->Address;
     Context->GuestMemory.TestExpectedValue = Request->ExpectedValue;
     Context->GuestMemory.TestReplacementValue = Request->ReplacementValue;
     Context->TargetProcessId = Request->ProcessId;
     Context->TargetProcessAddress = Request->Address;
     Context->LastNptValueOffset = pageOffset;
-    Context->LastNptShadowValue = Request->ExpectedValue;
+    Context->LastNptShadowValue = Request->ReplacementValue;
     Context->LastNptOriginalValue = Request->ExpectedValue;
-
-    // Deny writes at the NPT leaf. Guest reads remain permitted; its first
-    // store to this GPA must cause a hardware Nested Page Fault (VMEXIT 0x400).
-    Context->NptWriteFaultExpected = TRUE;
-    status = SvmNptSetPageWrite(
-        &Context->Npt,
-        Context->GuestMemory.TestDataGpa & SVM_NPT_ADDRESS_MASK,
-        FALSE);
-    if (!NT_SUCCESS(status))
-    {
-        ReleaseTargetProcessPage(Context);
-        return status;
-    }
+    Context->DualReadTestEnabled = TRUE;
+    Context->NptWriteFaultExpected = FALSE;
     Context->NptFaultObserved = FALSE;
-    DbgPrint("[SVM][NPF] Armed read-only NPT leaf GPA=0x%llX; Guest read allowed, Guest write must VMEXIT\n",
-        (unsigned long long)(Context->GuestMemory.TestDataGpa & SVM_NPT_ADDRESS_MASK));
     Context->NptFaultInfo1 = 0;
     Context->NptFaultGpa = 0;
     Context->NptFaultGuestRip = 0;
 
-    // Reset the one-shot guard so each explicit process-value request can run
-    // once against a fresh snapshot on the already-prepared VMCB.
+    // Reset the one-shot guard so this explicit request performs one bounded
+    // dual-read VMRUN against the newly staged Original/Shadow page pair.
     Context->VmrunExecuted = FALSE;
     Context->VmrunPassed = FALSE;
     KeMemoryBarrier();
 
-    DbgPrint("[SVM][NPT][PROCESS] Guest VA alias prepared PID=%lu VA=0x%llX page=0x%llX PML4=%lu PDPT=%lu PD=%lu PT=%lu; Guest GPA=0x%llX -> Shadow HPA=0x%llX; snapshot=%lu replacement=%lu\n",
+    DbgPrint("[SVM][NPT][DUALREAD] PID=%lu targetVA=0x%llX OriginalGVA=0x%llX GPA=0x%llX HPA=0x%llX ShadowGVA=0x%llX GPA=0x%llX HPA=0x%llX Original=%lu Shadow=%lu\n",
         Request->ProcessId, (unsigned long long)Request->Address,
-        (unsigned long long)processPageVa, pml4Index, pdptIndex, pdIndex, ptIndex,
-        (unsigned long long)Context->GuestMemory.TestDataGpa,
+        (unsigned long long)originalGuestVa, (unsigned long long)originalGuestPa,
+        (unsigned long long)originalHostPa.QuadPart,
+        (unsigned long long)shadowGuestVa, (unsigned long long)shadowGuestPa,
         (unsigned long long)Context->GuestMemory.TestShadowHostPa.QuadPart,
         observed, Request->ReplacementValue);
     return STATUS_SUCCESS;
@@ -2447,6 +2494,34 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return status;
 
 #if !SVM_SVM_ONLY_MODE
+    if (context->DualReadTestEnabled)
+    {
+        if (context->TargetPageSystemVa == nullptr)
+            return STATUS_INVALID_DEVICE_STATE;
+        const ULONG guestOriginalRead = (ULONG)context->Vmcb->StateSave.Rcx;
+        const ULONG guestShadowRead = (ULONG)context->Vmcb->StateSave.Rdx;
+        const ULONG pinnedOriginal = *(volatile ULONG*)(
+            (PUCHAR)context->TargetPageSystemVa + context->LastNptValueOffset);
+        if (guestOriginalRead != context->GuestMemory.TestExpectedValue ||
+            guestShadowRead != context->GuestMemory.TestReplacementValue ||
+            pinnedOriginal != context->GuestMemory.TestExpectedValue)
+        {
+            SVM_EVENT("[SVM][NPT][DUALREAD][FAIL] GuestOriginal=%lu expected=%lu GuestShadow=%lu expected=%lu HostOriginal=%lu expected=%lu\n",
+                guestOriginalRead, context->GuestMemory.TestExpectedValue,
+                guestShadowRead, context->GuestMemory.TestReplacementValue,
+                pinnedOriginal, context->GuestMemory.TestExpectedValue);
+            return STATUS_DATA_ERROR;
+        }
+        context->LastGuestOriginalRead = guestOriginalRead;
+        context->LastGuestShadowRead = guestShadowRead;
+        context->VmrunPassed = TRUE;
+        SVM_EVENT("[SVM][NPT][DUALREAD] PASS GuestOriginal=%lu GuestShadow=%lu HostOriginal=%lu; one VMRUN, two GPA->HPA mappings\n",
+            guestOriginalRead, guestShadowRead, pinnedOriginal);
+        return STATUS_SUCCESS;
+    }
+#endif
+
+#if !SVM_SVM_ONLY_MODE
     if (context->RangeTestEnabled)
     {
         if (context->TargetRangeMdl == nullptr ||
@@ -3007,7 +3082,23 @@ static NTSTATUS DispatchDeviceControl(
             const SVM_PROCESSOR_CONTEXT* nptContext = &g_ProcessorContexts[0];
             if (nptContext->VmrunExecuted)
                 result->NptTestExecuted = 1;
-            if (nptContext->RangeTestEnabled &&
+            if (nptContext->DualReadTestEnabled && nptContext->VmrunPassed &&
+                nptContext->TargetPageSystemVa != nullptr)
+            {
+                const ULONG hostOriginal = *(volatile ULONG*)(
+                    (PUCHAR)nptContext->TargetPageSystemVa +
+                    nptContext->LastNptValueOffset);
+                result->GuestReadValue = nptContext->LastGuestOriginalRead;
+                result->ShadowWriteValue = nptContext->LastGuestShadowRead;
+                result->OriginalValue = hostOriginal;
+                result->NptTestPassed =
+                    (nptContext->LastGuestOriginalRead ==
+                        nptContext->GuestMemory.TestExpectedValue &&
+                     nptContext->LastGuestShadowRead ==
+                        nptContext->GuestMemory.TestReplacementValue &&
+                     hostOriginal == nptContext->GuestMemory.TestExpectedValue) ? 1 : 0;
+            }
+            else if (nptContext->RangeTestEnabled &&
                 nptContext->VmrunPassed &&
                 nptContext->TargetRangeSystemVa != nullptr)
             {
