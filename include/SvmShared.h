@@ -37,6 +37,9 @@
 #define IOCTL_SVM_RUN_PROCESS_RANGE_TEST \
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x806, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 
+#define IOCTL_SVM_UNMAP_PROCESS_RANGE \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x807, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+
 // Snapshot and map a bounded user-process range into the isolated Guest.
 // This IOCTL prepares mappings only; it does not execute VMRUN.
 #define SVM_PROCESS_RANGE_MAX_PAGES 16
