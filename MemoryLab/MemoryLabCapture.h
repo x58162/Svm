@@ -1,6 +1,7 @@
 #pragma once
 #include <Windows.h>
 #include <cstdint>
+#include <cstddef>
 
 constexpr DWORD MLCAP_MAGIC = 0x4D4C4341;
 constexpr DWORD MLCAP_VERSION = 3;
@@ -35,3 +36,4 @@ struct MLCAP_SHARED {
 
 static_assert(sizeof(MLCAP_EVENT) == 568, "MLCAP_EVENT ABI size mismatch");
 static_assert(offsetof(MLCAP_SHARED, Events) == 16, "MLCAP_SHARED ABI offset mismatch");
+static_assert(sizeof(MLCAP_SHARED) == 145424, "MLCAP_SHARED ABI size mismatch");
