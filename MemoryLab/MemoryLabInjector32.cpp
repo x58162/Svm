@@ -5,8 +5,8 @@
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
  int argc=0; LPWSTR* argv=CommandLineToArgvW(GetCommandLineW(),&argc);
  if(!argv||argc!=3){if(argv)LocalFree(argv);return 2;}
- wchar_t* end=nullptr; unsigned long pid=wcstoul(argv[1],&end,10); std::wstring dll=argv[2]; LocalFree(argv);
- if(!pid||!end||*end||dll.empty())return 3;
+ wchar_t* end=nullptr; unsigned long pid=wcstoul(argv[1],&end,10); bool valid=(end!=argv[1]&&end&&*end==0); std::wstring dll=argv[2]; LocalFree(argv);
+ if(!pid||!valid||dll.empty())return 3;
  HANDLE p=OpenProcess(PROCESS_CREATE_THREAD|PROCESS_QUERY_INFORMATION|PROCESS_VM_OPERATION|PROCESS_VM_WRITE,FALSE,pid); if(!p)return 10;
  SIZE_T n=(dll.size()+1)*sizeof(wchar_t); void* remote=VirtualAllocEx(p,nullptr,n,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE); if(!remote){CloseHandle(p);return 11;}
  BOOL wrote=WriteProcessMemory(p,remote,dll.c_str(),n,nullptr); HMODULE k=GetModuleHandleW(L"kernel32.dll");
