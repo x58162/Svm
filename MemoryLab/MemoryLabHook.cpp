@@ -4,6 +4,7 @@
 #include <Winsock2.h>
 #include <Ws2tcpip.h>
 #include <cstdint>
+#include <cstddef>
 #include <climits>
 #include <cstring>
 #include <stdio.h>
@@ -41,6 +42,7 @@ struct Shared {
 #pragma pack(pop)
 static_assert(sizeof(Event) == 568, "capture event ABI mismatch");
 static_assert(offsetof(Shared, Events) == 16, "capture shared ABI mismatch");
+static_assert(sizeof(Shared) == 145424, "capture shared ABI size mismatch");
 Shared* gShared = nullptr;
 decltype(&::send) gSend = nullptr;
 decltype(&::sendto) gSendTo = nullptr;
