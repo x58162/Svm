@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cwchar>
 #include <climits>
+#include <cerrno>
 #include <utility>
 #include <cstring>
 #include <string>
@@ -100,8 +101,8 @@ void SearchAddress(){
  std::vector<unsigned char> value(ValueSize());
  if(!Read(address,value.data(),value.size())){Status(L"讀取地址失敗，Win32="+std::to_wstring(GetLastError()));return;}
  auto it=std::find_if(hits.begin(),hits.end(),[&](const Hit& h){return h.address==address;});
- if(it==hits.end()){Hit h{};h.address=address;h.old=std::move(value);hits.push_back(std::move(h));}
- else it->old=std::move(value);
+ if(it==hits.end()){Hit h{};h.address=address;h.old=value;hits.push_back(std::move(h));}
+ else it->old=value;
  std::sort(hits.begin(),hits.end(),[](const Hit& a,const Hit& b){return a.address<b.address;});
  baseline=true;ShowHits();
  auto found=std::find_if(hits.begin(),hits.end(),[&](const Hit& h){return h.address==address;});
