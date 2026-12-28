@@ -1615,6 +1615,27 @@ static NTSTATUS PrepareProcessValueSnapshot(
     RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 14,
         &shadowReadAddress, sizeof(shadowReadAddress));
 
+    PUCHAR guestCode = (PUCHAR)Context->GuestMemory.CodePage;
+    Context->GuestMemory.GuestPayloadVerified =
+        guestCode[0] == 0x48 && guestCode[1] == 0xB8 &&
+        guestCode[10] == 0x8B && guestCode[11] == 0x08 &&
+        guestCode[12] == 0x48 && guestCode[13] == 0xB8 &&
+        guestCode[22] == 0x8B && guestCode[23] == 0x10 &&
+        guestCode[24] == 0xB8 && guestCode[25] == 0x53 &&
+        guestCode[26] == 0x56 && guestCode[27] == 0x4D &&
+        guestCode[28] == 0x31 && guestCode[29] == 0x0F &&
+        guestCode[30] == 0x01 && guestCode[31] == 0xD9 &&
+        guestCode[32] == 0xF4 &&
+        RtlCompareMemory(guestCode + 2, &originalReadAddress,
+            sizeof(originalReadAddress)) == sizeof(originalReadAddress) &&
+        RtlCompareMemory(guestCode + 14, &shadowReadAddress,
+            sizeof(shadowReadAddress)) == sizeof(shadowReadAddress);
+    if (!Context->GuestMemory.GuestPayloadVerified)
+    {
+        ReleaseTargetProcessPage(Context);
+        return STATUS_DATA_ERROR;
+    }
+
     Context->GuestMemory.TestDataGva = Request->Address;
     Context->GuestMemory.TestExpectedValue = Request->ExpectedValue;
     Context->GuestMemory.TestReplacementValue = Request->ReplacementValue;
