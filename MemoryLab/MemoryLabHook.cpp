@@ -19,6 +19,7 @@ struct Event {
     ULONGLONG Tick;
     DWORD ApiId;
     ULONG_PTR SocketValue;
+    ULONG_PTR BufferAddress;
     DWORD Requested;
     LONG Result;
     DWORD Captured;
@@ -45,6 +46,7 @@ void Record(DWORD api, SOCKET s, const char* data, int len, int result) {
     e.Tick = GetTickCount64();
     e.ApiId = api;
     e.SocketValue = (ULONG_PTR)s;
+    e.BufferAddress = (ULONG_PTR)data;
     e.Requested = (DWORD)len;
     e.Result = result;
     int actual = (result > 0) ? ((result < len) ? result : len) : 0;
