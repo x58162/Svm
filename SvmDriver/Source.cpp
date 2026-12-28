@@ -837,12 +837,14 @@ SvmVmrunPreflight(
             return STATUS_INVALID_DEVICE_STATE;
 
         UCHAR expectedDualPayload[] = {
-            0x48, 0xB8, 0,0,0,0,0,0,0,0,
-            0x8B, 0x08,
-            0x89, 0x0D, 0x00,0x11,0x40,0x00,
-            0x48, 0xB8, 0,0,0,0,0,0,0,0,
-            0x8B, 0x10,
-            0x89, 0x15, 0x04,0x11,0x40,0x00,
+            0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, original GVA
+            0x8B, 0x08,                   // mov ecx, [rax]
+            0x48, 0xB8, 0x00,0x11,0x40,0x00,0,0,0,0, // mov rax, 0x401100
+            0x89, 0x08,                   // mov [rax], ecx
+            0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, shadow GVA
+            0x8B, 0x10,                   // mov edx, [rax]
+            0x48, 0xB8, 0x04,0x11,0x40,0x00,0,0,0,0, // mov rax, 0x401104
+            0x89, 0x10,                   // mov [rax], edx
             0xB8, 0x53, 0x56, 0x4D, 0x31,
             0x0F, 0x01, 0xD9,
             0xF4
@@ -1652,10 +1654,12 @@ static NTSTATUS PrepareProcessValueSnapshot(
     static const UCHAR dualReadPayload[] = {
         0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, original GVA
         0x8B, 0x08,                   // mov ecx, [rax]
-        0x89, 0x0D, 0x00,0x11,0x40,0x00, // mov [0x401100], ecx
+        0x48, 0xB8, 0x00,0x11,0x40,0x00,0,0,0,0, // mov rax, Guest stack scratch 0x401100
+        0x89, 0x08,                   // mov [rax], ecx
         0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, shadow GVA
         0x8B, 0x10,                   // mov edx, [rax]
-        0x89, 0x15, 0x04,0x11,0x40,0x00, // mov [0x401104], edx
+        0x48, 0xB8, 0x04,0x11,0x40,0x00,0,0,0,0, // mov rax, Guest stack scratch 0x401104
+        0x89, 0x10,                   // mov [rax], edx
         0xB8, 0x53, 0x56, 0x4D, 0x31,// mov eax, SVM1
         0x0F, 0x01, 0xD9,             // vmmcall
         0xF4                          // hlt
@@ -1666,7 +1670,7 @@ static NTSTATUS PrepareProcessValueSnapshot(
     const ULONG64 shadowReadAddress = shadowGuestVa + pageOffset;
     RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 2,
         &originalReadAddress, sizeof(originalReadAddress));
-    RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 20,
+    RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 26,
         &shadowReadAddress, sizeof(shadowReadAddress));
     *(volatile ULONG*)((PUCHAR)Context->GuestMemory.StackPage + 0x100) = 0;
     *(volatile ULONG*)((PUCHAR)Context->GuestMemory.StackPage + 0x104) = 0;
@@ -1675,18 +1679,20 @@ static NTSTATUS PrepareProcessValueSnapshot(
     Context->GuestMemory.GuestPayloadVerified =
         guestCode[0] == 0x48 && guestCode[1] == 0xB8 &&
         guestCode[10] == 0x8B && guestCode[11] == 0x08 &&
-        guestCode[12] == 0x89 && guestCode[13] == 0x0D &&
-        guestCode[18] == 0x48 && guestCode[19] == 0xB8 &&
-        guestCode[28] == 0x8B && guestCode[29] == 0x10 &&
-        guestCode[30] == 0x89 && guestCode[31] == 0x15 &&
-        guestCode[36] == 0xB8 && guestCode[37] == 0x53 &&
-        guestCode[38] == 0x56 && guestCode[39] == 0x4D &&
-        guestCode[40] == 0x31 && guestCode[41] == 0x0F &&
-        guestCode[42] == 0x01 && guestCode[43] == 0xD9 &&
-        guestCode[44] == 0xF4 &&
+        guestCode[12] == 0x48 && guestCode[13] == 0xB8 &&
+        guestCode[22] == 0x89 && guestCode[23] == 0x08 &&
+        guestCode[24] == 0x48 && guestCode[25] == 0xB8 &&
+        guestCode[34] == 0x8B && guestCode[35] == 0x10 &&
+        guestCode[36] == 0x48 && guestCode[37] == 0xB8 &&
+        guestCode[46] == 0x89 && guestCode[47] == 0x10 &&
+        guestCode[48] == 0xB8 && guestCode[49] == 0x53 &&
+        guestCode[50] == 0x56 && guestCode[51] == 0x4D &&
+        guestCode[52] == 0x31 && guestCode[53] == 0x0F &&
+        guestCode[54] == 0x01 && guestCode[55] == 0xD9 &&
+        guestCode[56] == 0xF4 &&
         RtlCompareMemory(guestCode + 2, &originalReadAddress,
             sizeof(originalReadAddress)) == sizeof(originalReadAddress) &&
-        RtlCompareMemory(guestCode + 20, &shadowReadAddress,
+        RtlCompareMemory(guestCode + 26, &shadowReadAddress,
             sizeof(shadowReadAddress)) == sizeof(shadowReadAddress);
     if (!Context->GuestMemory.GuestPayloadVerified)
     {
