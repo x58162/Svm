@@ -10,8 +10,8 @@ struct MLCAP_EVENT {
     volatile LONG Ready;
     ULONGLONG Tick;
     DWORD ApiId;
-    ULONG_PTR SocketValue;
-    ULONG_PTR BufferAddress;
+    ULONGLONG SocketValue;
+    ULONGLONG BufferAddress;
     DWORD Requested;
     LONG Result;
     DWORD Captured;
