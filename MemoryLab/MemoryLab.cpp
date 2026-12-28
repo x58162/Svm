@@ -391,10 +391,10 @@ void PollMonitor(){
   if(!MonitorPassesFilter(e))continue;
   if(gMonitorEvents.size()>=MLCAP_SLOTS){gMonitorEvents.erase(gMonitorEvents.begin());if(ListView_GetItemCount(hMonitorList)>0)ListView_DeleteItem(hMonitorList,0);}
   gMonitorEvents.push_back(e);
-  int row=ListView_GetItemCount(hMonitorList);wchar_t t[32]{},sock[40]{},len[32]{},ret[32]{};
-  swprintf_s(t,L"%llu",e.Tick);swprintf_s(sock,L"0x%llX",(unsigned long long)e.SocketValue);swprintf_s(len,L"%lu",e.Requested);swprintf_s(ret,L"%ld",e.Result);
+  int row=ListView_GetItemCount(hMonitorList);wchar_t t[32]{},sock[40]{},buf[40]{},len[32]{},ret[32]{};
+  swprintf_s(t,L"%llu",e.Tick);swprintf_s(sock,L"0x%llX",(unsigned long long)e.SocketValue);swprintf_s(buf,L"0x%llX",(unsigned long long)e.BufferAddress);swprintf_s(len,L"%lu",e.Requested);swprintf_s(ret,L"%ld",e.Result);
   LVITEMW it{};it.mask=LVIF_TEXT;it.iItem=row;it.pszText=t;row=ListView_InsertItem(hMonitorList,&it);
-  ListView_SetItemText(hMonitorList,row,1,(LPWSTR)(e.ApiId==1?L"send":L"sendto"));ListView_SetItemText(hMonitorList,row,2,sock);ListView_SetItemText(hMonitorList,row,3,len);ListView_SetItemText(hMonitorList,row,4,ret);
+  ListView_SetItemText(hMonitorList,row,1,(LPWSTR)(e.ApiId==1?L"send":L"sendto"));ListView_SetItemText(hMonitorList,row,2,sock);ListView_SetItemText(hMonitorList,row,3,buf);ListView_SetItemText(hMonitorList,row,4,len);ListView_SetItemText(hMonitorList,row,5,ret);
   if(row>=0){ListView_SetItemState(hMonitorList,row,LVIS_SELECTED,LVIS_SELECTED);UpdateMonitorDetail((int)gMonitorEvents.size()-1);}
  }
 }
@@ -408,9 +408,9 @@ LRESULT CALLBACK MonitorProc(HWND h,UINT m,WPARAM w,LPARAM l){
   Label(h,L"ASCII",570,8,38);hMonitorAscii=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,610,5,160,24,h,(HMENU)14,nullptr,nullptr);
   hMonitorList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,8,38,760,250,h,nullptr,nullptr,nullptr);
   ListView_SetExtendedListViewStyle(hMonitorList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
-  const wchar_t* names[]={L"Tick (ms)",L"API",L"Socket",L"Length",L"Return"};
-  int widths[]={110,90,150,90,80};LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;
-  for(int i=0;i<5;++i){c.pszText=(LPWSTR)names[i];c.cx=widths[i];ListView_InsertColumn(hMonitorList,i,&c);}
+  const wchar_t* names[]={L"Tick (ms)",L"API",L"Socket",L"Buffer",L"Length",L"Return"};
+  int widths[]={110,90,130,130,80,80};LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;
+  for(int i=0;i<6;++i){c.pszText=(LPWSTR)names[i];c.cx=widths[i];ListView_InsertColumn(hMonitorList,i,&c);}
   hMonitorDetail=CreateWindowW(L"EDIT",L"等待封包...",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL|WS_HSCROLL,8,298,760,200,h,(HMENU)1,nullptr,nullptr);
   SetTimer(h,1,100,nullptr);return 0;
  }
