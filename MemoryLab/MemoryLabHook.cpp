@@ -76,21 +76,26 @@ bool PatchModule(HMODULE mod) {
     if (!dir.VirtualAddress || !dir.Size) return false;
     auto desc = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress);
     bool changed = false;
+    HMODULE ws2 = GetModuleHandleW(L"ws2_32.dll");
+    if (!gSend && ws2) gSend = reinterpret_cast<decltype(gSend)>(GetProcAddress(ws2, "send"));
+    if (!gSendTo && ws2) gSendTo = reinterpret_cast<decltype(gSendTo)>(GetProcAddress(ws2, "sendto"));
     for (; desc->Name; ++desc) {
         const char* dll = reinterpret_cast<const char*>(base + desc->Name);
         if (_stricmp(dll, "ws2_32.dll") != 0) continue;
-        auto names = reinterpret_cast<IMAGE_THUNK_DATA*>(base + (desc->OriginalFirstThunk ? desc->OriginalFirstThunk : desc->FirstThunk));
+        auto names = desc->OriginalFirstThunk ? reinterpret_cast<IMAGE_THUNK_DATA*>(base + desc->OriginalFirstThunk) : nullptr;
         auto funcs = reinterpret_cast<IMAGE_THUNK_DATA*>(base + desc->FirstThunk);
-        for (; names->u1.AddressOfData; ++names, ++funcs) {
-            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
-            auto ibn = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData);
+        for (; funcs->u1.Function; ++funcs) {
             FARPROC replacement = nullptr;
-            if (strcmp(reinterpret_cast<char*>(ibn->Name), "send") == 0) {
-                if (!gSend) gSend = reinterpret_cast<decltype(gSend)>(GetProcAddress(GetModuleHandleW(L"ws2_32.dll"), "send"));
-                replacement = reinterpret_cast<FARPROC>(&HookSend);
-            } else if (strcmp(reinterpret_cast<char*>(ibn->Name), "sendto") == 0) {
-                if (!gSendTo) gSendTo = reinterpret_cast<decltype(gSendTo)>(GetProcAddress(GetModuleHandleW(L"ws2_32.dll"), "sendto"));
-                replacement = reinterpret_cast<FARPROC>(&HookSendTo);
+            if (names) {
+                if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) { ++names; continue; }
+                auto ibn = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData);
+                if (strcmp(reinterpret_cast<char*>(ibn->Name), "send") == 0) replacement = reinterpret_cast<FARPROC>(&HookSend);
+                else if (strcmp(reinterpret_cast<char*>(ibn->Name), "sendto") == 0) replacement = reinterpret_cast<FARPROC>(&HookSendTo);
+                ++names;
+            } else {
+                FARPROC current = reinterpret_cast<FARPROC>(funcs->u1.Function);
+                if (gSend && current == reinterpret_cast<FARPROC>(gSend)) replacement = reinterpret_cast<FARPROC>(&HookSend);
+                else if (gSendTo && current == reinterpret_cast<FARPROC>(gSendTo)) replacement = reinterpret_cast<FARPROC>(&HookSendTo);
             }
             if (!replacement || reinterpret_cast<FARPROC>(funcs->u1.Function) == replacement) continue;
             DWORD old = 0;
