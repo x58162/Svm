@@ -804,8 +804,11 @@ SvmVmrunPreflight(
             0x48, 0xB8, 0,0,0,0,0,0,0,0,
             0x8B, 0x08,
             0x81, 0xF9, 0,0,0,0,
-            0x75, 0x0F,
+            0x75, 0x19,
             0xC7, 0x00, 0,0,0,0,
+            0x8B, 0x08,
+            0x81, 0xF9, 0,0,0,0,
+            0x75, 0x0F,
             0xB8, 0x53, 0x56, 0x4D, 0x31,
             0x0F, 0x01, 0xD9,
             0xF4,
@@ -818,6 +821,8 @@ SvmVmrunPreflight(
         RtlCopyMemory(expectedRangePayload + 14,
             &Context->RangeTestExpectedValue, sizeof(ULONG));
         RtlCopyMemory(expectedRangePayload + 22,
+            &Context->RangeTestReplacementValue, sizeof(ULONG));
+        RtlCopyMemory(expectedRangePayload + 30,
             &Context->RangeTestReplacementValue, sizeof(ULONG));
         if (RtlCompareMemory(Context->GuestMemory.CodePage,
                 expectedRangePayload, sizeof(expectedRangePayload)) !=
@@ -1984,9 +1989,12 @@ static NTSTATUS PrepareProcessRangeSnapshot(
             0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, imm64
             0x8B, 0x08,                   // mov ecx, [rax]
             0x81, 0xF9, 0,0,0,0,         // cmp ecx, imm32
+            0x75, 0x19,                   // jne failure block (includes Guest readback check)
+            0xC7, 0x00, 0,0,0,0,         // mov dword ptr [rax], imm32 (NPT selects Shadow HPA)
+            0x8B, 0x08,                   // mov ecx, [rax] (read back through the same Guest GVA)
+            0x81, 0xF9, 0,0,0,0,         // cmp ecx, replacement
             0x75, 0x0F,                   // jne failure block
-            0xC7, 0x00, 0,0,0,0,         // mov dword ptr [rax], imm32
-            0xB8, 0x53, 0x56, 0x4D, 0x31,// mov eax, "SVM1"
+            0xB8, 0x53, 0x56, 0x4D, 0x31,// mov eax, "SVM1" only after Guest readback matches
             0x0F, 0x01, 0xD9,             // vmmcall
             0xF4,                         // hlt
             0xB8, 0,0,0,0,               // failure: xor-result marker
@@ -1998,6 +2006,8 @@ static NTSTATUS PrepareProcessRangeSnapshot(
         RtlCopyMemory(&guestPayload[14], &Request->ExpectedValue,
             sizeof(Request->ExpectedValue));
         RtlCopyMemory(&guestPayload[22], &Request->ReplacementValue,
+            sizeof(Request->ReplacementValue));
+        RtlCopyMemory(&guestPayload[30], &Request->ReplacementValue,
             sizeof(Request->ReplacementValue));
         RtlCopyMemory(Context->GuestMemory.CodePage, guestPayload,
             sizeof(guestPayload));
@@ -2661,9 +2671,10 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         }
 
         context->VmrunPassed = TRUE;
-        SVM_EVENT("[SVM][NPT][PROCESS][GUEST] SHADOW-ONLY PASS VA=0x%llX Shadow=%lu OriginalBefore=%lu OriginalAfter=%lu; Guest VMMCALL and Host MSR restore PASS\\n",
+        SVM_EVENT("[SVM][NPT][PROCESS][GUEST] SHADOW-ONLY PASS VA=0x%llX GuestReadback=%lu Shadow=%lu OriginalBefore=%lu OriginalAfter=%lu; Guest readback compare, VMMCALL and Host MSR restore PASS\\n",
             (unsigned long long)context->RangeTestAddress,
-            shadowValue, originalBeforeCommit, originalAfterGuest);
+            context->RangeTestReplacementValue, shadowValue,
+            originalBeforeCommit, originalAfterGuest);
         return STATUS_SUCCESS;
     }
 
@@ -3191,7 +3202,9 @@ static NTSTATUS DispatchDeviceControl(
                     result->NptTestPassed =
                         (shadowValue == nptContext->RangeTestReplacementValue &&
                          originalValue == nptContext->RangeTestExpectedValue) ? 1 : 0;
-                    result->GuestReadValue = nptContext->RangeTestExpectedValue;
+                    // VMMCALL success is reachable only after the Guest reread
+                    // compared equal to the staged replacement value.
+                    result->GuestReadValue = nptContext->RangeTestReplacementValue;
                     result->ShadowWriteValue = shadowValue;
                     result->OriginalValue = originalValue;
                 }
