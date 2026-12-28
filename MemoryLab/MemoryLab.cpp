@@ -24,7 +24,7 @@ enum class Mode { Exact,Changed,Same,Increased,Decreased };
 struct Hit { uintptr_t address; std::vector<unsigned char> old; };
 HWND hProc,hType,hValue,hFilter,hWrite,hList,hStatus,hAddress;
 HANDLE hTarget=nullptr; DWORD targetPid=0; Kind kind=Kind::I32;
-std::vector<Hit> hits; bool baseline=false; bool nptMapOwned=false;
+std::vector<Hit> hits; bool baseline=false; bool nptMapOwned=false; bool nptRangeMapped=false; DWORD nptMappedPid=0; uintptr_t nptMappedAddress=0;
 constexpr size_t MAX_HITS=100000, CHUNK=1<<20;
 
 void Status(const std::wstring&s){SetWindowTextW(hStatus,s.c_str());}
@@ -58,7 +58,30 @@ long double Number(const unsigned char*p){
  case Kind::F64:{double x;memcpy(&x,p,8);return x;}
  }return 0;
 }
-void ClearTarget(){if(hTarget)CloseHandle(hTarget);hTarget=nullptr;targetPid=0;hits.clear();baseline=false;ListView_DeleteAllItems(hList);}
+bool ReleaseNptResources(){
+ if(!nptRangeMapped&&!nptMapOwned)return true;
+ HANDLE d=CreateFileW(SVM_USER_DEVICE_PATH,GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+ if(d==INVALID_HANDLE_VALUE){Status(L"無法連接 Driver；保留 NPT 資源狀態。");return false;}
+ DWORD bytes=0;SVM_STATUS result{};
+ if(nptRangeMapped){
+  SVM_PROCESS_RANGE_REQUEST request{};request.ProcessId=nptMappedPid;request.Address=(ULONG64)nptMappedAddress;request.Length=1;
+  if(!DeviceIoControl(d,IOCTL_SVM_UNMAP_PROCESS_RANGE,&request,sizeof(request),&result,sizeof(result),&bytes,nullptr)){
+   DWORD error=GetLastError();CloseHandle(d);Status(L"NPT 解除映射失敗，Win32="+std::to_wstring(error)+L"；保留資源狀態。");return false;
+  }
+  nptRangeMapped=false;nptMappedPid=0;nptMappedAddress=0;
+ }
+ if(nptMapOwned){
+  if(!DeviceIoControl(d,IOCTL_SVM_FREE_VMCB,nullptr,0,&result,sizeof(result),&bytes,nullptr)){
+   DWORD error=GetLastError();CloseHandle(d);Status(L"Driver 資源釋放失敗，Win32="+std::to_wstring(error)+L"；保留所有權狀態。");return false;
+  }
+  nptMapOwned=false;
+ }
+ CloseHandle(d);return true;
+}
+bool ClearTarget(){
+ if(!ReleaseNptResources())return false;
+ if(hTarget)CloseHandle(hTarget);hTarget=nullptr;targetPid=0;hits.clear();baseline=false;ListView_DeleteAllItems(hList);return true;
+}
 void Refresh(){
  SendMessageW(hProc,CB_RESETCONTENT,0,0);HANDLE s=CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS,0);
  if(s==INVALID_HANDLE_VALUE){Status(L"無法列舉程序");return;}
@@ -75,7 +98,7 @@ void Attach(){
  DWORD pid=(DWORD)SendMessageW(hProc,CB_GETITEMDATA,i,0);
  HANDLE h=OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ|PROCESS_VM_WRITE|PROCESS_VM_OPERATION,FALSE,pid);
  if(!h){Status(L"附加失敗，Win32="+std::to_wstring(GetLastError()));return;}
- ClearTarget();hTarget=h;targetPid=pid;Status(L"已附加 PID "+std::to_wstring(pid));
+ if(!ClearTarget()){CloseHandle(h);return;}hTarget=h;targetPid=pid;Status(L"已附加 PID "+std::to_wstring(pid));
 }
 bool Read(uintptr_t a,unsigned char*p,size_t n){SIZE_T z=0;return ReadProcessMemory(hTarget,(LPCVOID)a,p,n,&z)&&z==n;}
 void ShowHits(){
@@ -233,6 +256,7 @@ void UnmapSelectedPageFromNpt(){
  BOOL ok=DeviceIoControl(d,IOCTL_SVM_UNMAP_PROCESS_RANGE,&request,sizeof(request),&result,sizeof(result),&bytes,nullptr);
  DWORD error=ok?ERROR_SUCCESS:GetLastError();
  if(ok){
+  if(nptRangeMapped&&nptMappedPid==targetPid&&nptMappedAddress==hits[row].address){nptRangeMapped=false;nptMappedPid=0;nptMappedAddress=0;}
   std::wostringstream message;message<<L"NPT映射已解除：PID "<<targetPid<<L"；地址 0x"<<std::hex<<(unsigned long long)hits[row].address<<L"。Guest PTE/NPT leaf 已清除，影子頁與 MDL 已釋放。";
   Status(message.str());
  }else{
@@ -262,6 +286,7 @@ void MapSelectedPageToNpt(){
  BOOL ok=DeviceIoControl(d,IOCTL_SVM_MAP_PROCESS_RANGE,&request,sizeof(request),&result,sizeof(result),&bytes,nullptr);
  DWORD error=ok?ERROR_SUCCESS:GetLastError();
  if(ok){
+  nptRangeMapped=true;nptMappedPid=targetPid;nptMappedAddress=hits[row].address;
   std::wostringstream message;message<<L"NPT頁面映射已準備：PID "<<targetPid<<L"；地址 0x"<<std::hex<<(unsigned long long)hits[row].address<<L"。這是 Guest 影子映射準備，尚未改變遊戲執行緒的讀取。";
   Status(message.str());
  }else{
@@ -306,7 +331,7 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   hStatus=CreateWindowW(L"STATIC",L"就緒",WS_CHILD|WS_VISIBLE,12,535,760,25,h,(HMENU)C_STATUS,nullptr,nullptr);Refresh();return 0;
  }
  if(m==WM_COMMAND){switch(LOWORD(w)){case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_NPTTEST:RunNptTest();return 0;case C_NPTVALUE:RunNptProcessValueTest();return 0;case C_NPTMAP:MapSelectedPageToNpt();return 0;case C_NPTUNMAP:UnmapSelectedPageFromNpt();return 0;case C_ADDRSEARCH:SearchAddress();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
- if(m==WM_DESTROY){if(nptMapOwned){HANDLE d=CreateFileW(SVM_USER_DEVICE_PATH,GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);if(d!=INVALID_HANDLE_VALUE){DWORD bytes=0;SVM_STATUS ignored{};DeviceIoControl(d,IOCTL_SVM_FREE_VMCB,nullptr,0,&ignored,sizeof(ignored),&bytes,nullptr);CloseHandle(d);}nptMapOwned=false;}ClearTarget();PostQuitMessage(0);return 0;}return DefWindowProcW(h,m,w,l);
+ if(m==WM_DESTROY){ReleaseNptResources();if(hTarget)CloseHandle(hTarget);hTarget=nullptr;targetPid=0;PostQuitMessage(0);return 0;}return DefWindowProcW(h,m,w,l);
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
  INITCOMMONCONTROLSEX x{sizeof(x),ICC_LISTVIEW_CLASSES};InitCommonControlsEx(&x);
