@@ -2647,35 +2647,23 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
             return STATUS_DATA_ERROR;
         }
 
-        // Commit only the tested 4-byte word. The MDL was locked with
-        // IoModifyAccess, and compare/exchange prevents overwriting a value
-        // that the target process changed while Guest execution was running.
-        const LONG priorValue = InterlockedCompareExchange(
-            originalWord,
-            (LONG)context->RangeTestReplacementValue,
-            (LONG)context->RangeTestExpectedValue);
-        if ((ULONG)priorValue != context->RangeTestExpectedValue)
-        {
-            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] WRITEBACK conflict VA=0x%llX expected-before=%lu observed=%lu; target was not overwritten\\n",
-                (unsigned long long)context->RangeTestAddress,
-                context->RangeTestExpectedValue, (ULONG)priorValue);
-            return STATUS_RETRY;
-        }
-
+        // Preserve the dual-view contract: Guest writes are confined to the
+        // Shadow HPA selected by NPT. Never copy the replacement back to the
+        // pinned original process page.
         KeMemoryBarrier();
-        const ULONG originalAfterCommit = (ULONG)*originalWord;
-        if (originalAfterCommit != context->RangeTestReplacementValue)
+        const ULONG originalAfterGuest = (ULONG)*originalWord;
+        if (originalAfterGuest != context->RangeTestExpectedValue)
         {
-            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] WRITEBACK verify VA=0x%llX expected=%lu observed=%lu\\n",
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] ORIGINAL CHANGED VA=0x%llX expected=%lu observed=%lu; no writeback performed\\n",
                 (unsigned long long)context->RangeTestAddress,
-                context->RangeTestReplacementValue, originalAfterCommit);
+                context->RangeTestExpectedValue, originalAfterGuest);
             return STATUS_DATA_ERROR;
         }
 
         context->VmrunPassed = TRUE;
-        SVM_EVENT("[SVM][NPT][PROCESS][GUEST] PASS VA=0x%llX Shadow=%lu OriginalBefore=%lu OriginalAfter=%lu; Guest VMMCALL, guarded writeback and Host MSR restore PASS\\n",
+        SVM_EVENT("[SVM][NPT][PROCESS][GUEST] SHADOW-ONLY PASS VA=0x%llX Shadow=%lu OriginalBefore=%lu OriginalAfter=%lu; Guest VMMCALL and Host MSR restore PASS\\n",
             (unsigned long long)context->RangeTestAddress,
-            shadowValue, originalBeforeCommit, originalAfterCommit);
+            shadowValue, originalBeforeCommit, originalAfterGuest);
         return STATUS_SUCCESS;
     }
 
@@ -3202,7 +3190,7 @@ static NTSTATUS DispatchDeviceControl(
                         (PUCHAR)nptContext->TargetRangeSystemVa + nptContext->RangeTestOffset);
                     result->NptTestPassed =
                         (shadowValue == nptContext->RangeTestReplacementValue &&
-                         originalValue == nptContext->RangeTestReplacementValue) ? 1 : 0;
+                         originalValue == nptContext->RangeTestExpectedValue) ? 1 : 0;
                     result->GuestReadValue = nptContext->RangeTestExpectedValue;
                     result->ShadowWriteValue = shadowValue;
                     result->OriginalValue = originalValue;
