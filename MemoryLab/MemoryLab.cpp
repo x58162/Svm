@@ -355,7 +355,7 @@ void UpdateMonitorDetail(int row){
  if(row<0||(size_t)row>=gMonitorEvents.size())return;
  const auto&e=gMonitorEvents[row];std::wostringstream o;
  o<<L"API: "<<(e.ApiId==1?L"send":e.ApiId==2?L"sendto":L"unknown")<<L"\r\nSocket: 0x"<<std::hex<<e.SocketValue<<std::dec
-  <<L"\r\nRequested: "<<e.Requested<<L" bytes\r\nReturn: "<<e.Result<<L"\r\nCaptured: "<<e.Captured<<L" bytes\r\n\r\nHEX\r\n";
+  <<L"\r\nBuffer: 0x"<<e.BufferAddress<<L"\r\nRequested: "<<e.Requested<<L" bytes\r\nReturn: "<<e.Result<<L"\r\nCaptured: "<<e.Captured<<L" bytes\r\n\r\nHEX\r\n";
  for(DWORD i=0;i<e.Captured;++i){wchar_t b[8]{};swprintf_s(b,L"%02X ",e.Data[i]);o<<b;if((i+1)%16==0)o<<L"\r\n";}
  o<<L"\r\nASCII\r\n";for(DWORD i=0;i<e.Captured;++i){wchar_t c=(e.Data[i]>=32&&e.Data[i]<=126)?(wchar_t)e.Data[i]:L'.';o<<c;}
  SetWindowTextW(hMonitorDetail,o.str().c_str());
