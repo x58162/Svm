@@ -1694,19 +1694,19 @@ static NTSTATUS PrepareProcessValueSnapshot(
     // checks all reads against Shadow while Host Original remains unchanged.
     // RAX is used for addresses because it is architecturally saved by VMCB.
     static const UCHAR dualReadPayload[] = {
-        0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, original GVA
+        0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, same Guest GVA
         0x8B, 0x08,                   // mov ecx, [rax]
         0x48, 0xB8, 0x00,0x11,0x40,0x00,0,0,0,0,
         0x89, 0x08,                   // store read #1 at [0x401100]
-        0x48, 0xB8, 0,0,0,0,0,0,0,0, // Shadow read #1
+        0x48, 0xB8, 0,0,0,0,0,0,0,0, // same-GVA read #2
         0x8B, 0x10,
         0x48, 0xB8, 0x04,0x11,0x40,0x00,0,0,0,0,
         0x89, 0x10,                   // store Shadow #1 at [0x401104]
-        0x48, 0xB8, 0,0,0,0,0,0,0,0, // Shadow read #2
+        0x48, 0xB8, 0,0,0,0,0,0,0,0, // same-GVA read #3
         0x8B, 0x10,
         0x48, 0xB8, 0x08,0x11,0x40,0x00,0,0,0,0,
         0x89, 0x10,                   // store Shadow #2 at [0x401108]
-        0x48, 0xB8, 0,0,0,0,0,0,0,0, // Shadow read #3
+        0x48, 0xB8, 0,0,0,0,0,0,0,0, // same-GVA read #4
         0x8B, 0x10,
         0x48, 0xB8, 0x0C,0x11,0x40,0x00,0,0,0,0,
         0x89, 0x10,                   // store Shadow #3 at [0x40110C]
@@ -1773,7 +1773,7 @@ static NTSTATUS PrepareProcessValueSnapshot(
     Context->NptFaultGuestRip = 0;
 
     // Reset the one-shot guard so this explicit request performs one bounded
-    // dual-read VMRUN against the newly staged Original/Shadow page pair.
+    // same-GVA VMRUN against the Guest mapping to the private Shadow HPA.
     Context->VmrunExecuted = FALSE;
     Context->VmrunPassed = FALSE;
     KeMemoryBarrier();
