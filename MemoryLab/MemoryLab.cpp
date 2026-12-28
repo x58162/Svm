@@ -17,11 +17,11 @@
 #include <iomanip>
 #pragma comment(lib, "Comctl32.lib")
 
-enum { C_PROCESS=1001,C_REFRESH,C_ATTACH,C_TYPE,C_VALUE,C_FIRST,C_FILTER,C_NEXT,C_WRITEVAL,C_WRITE,C_NPTTEST,C_NPTVALUE,C_LIST,C_STATUS,C_NPTMAP };
+enum { C_PROCESS=1001,C_REFRESH,C_ATTACH,C_TYPE,C_VALUE,C_FIRST,C_FILTER,C_NEXT,C_WRITEVAL,C_WRITE,C_NPTTEST,C_NPTVALUE,C_LIST,C_STATUS,C_NPTMAP,C_ADDRESS,C_ADDRSEARCH };
 enum class Kind { U8,I32,I64,F32,F64 };
 enum class Mode { Exact,Changed,Same,Increased,Decreased };
 struct Hit { uintptr_t address; std::vector<unsigned char> old; };
-HWND hProc,hType,hValue,hFilter,hWrite,hList,hStatus;
+HWND hProc,hType,hValue,hFilter,hWrite,hList,hStatus,hAddress;
 HANDLE hTarget=nullptr; DWORD targetPid=0; Kind kind=Kind::I32;
 std::vector<Hit> hits; bool baseline=false; bool nptMapOwned=false;
 constexpr size_t MAX_HITS=100000, CHUNK=1<<20;
@@ -84,6 +84,29 @@ void ShowHits(){
   LVITEMW it{};it.mask=LVIF_TEXT;it.iItem=(int)i;it.pszText=a;int row=ListView_InsertItem(hList,&it);
   auto v=Display(hits[i].old.data());ListView_SetItemText(hList,row,1,(LPWSTR)v.c_str());
  }
+}
+bool ParseAddress(const wchar_t* text,uintptr_t& address){
+ if(!text||!*text)return false;
+ wchar_t* end=nullptr;errno=0;
+ unsigned long long value=wcstoull(text,&end,0);
+ if(end==text||*end||errno==ERANGE||value>(unsigned long long)(uintptr_t)-1)return false;
+ address=(uintptr_t)value;return address!=0;
+}
+void SearchAddress(){
+ if(!hTarget){Status(L"請先附加程序");return;}
+ wchar_t text[128]{};GetWindowTextW(hAddress,text,128);uintptr_t address=0;
+ if(!ParseAddress(text,address)){Status(L"地址格式錯誤；可輸入 0x 開頭的十六進位地址");return;}
+ kind=(Kind)SendMessageW(hType,CB_GETCURSEL,0,0);
+ std::vector<unsigned char> value(ValueSize());
+ if(!Read(address,value.data(),value.size())){Status(L"讀取地址失敗，Win32="+std::to_wstring(GetLastError()));return;}
+ auto it=std::find_if(hits.begin(),hits.end(),[&](const Hit& h){return h.address==address;});
+ if(it==hits.end()){Hit h{};h.address=address;h.old=std::move(value);hits.push_back(std::move(h));}
+ else it->old=std::move(value);
+ std::sort(hits.begin(),hits.end(),[](const Hit& a,const Hit& b){return a.address<b.address;});
+ baseline=true;ShowHits();
+ auto found=std::find_if(hits.begin(),hits.end(),[&](const Hit& h){return h.address==address;});
+ if(found!=hits.end()){int row=(int)std::distance(hits.begin(),found);ListView_SetItemState(hList,row,LVIS_SELECTED|LVIS_FOCUSED,LVIS_SELECTED|LVIS_FOCUSED);ListView_EnsureVisible(hList,row,FALSE);}
+ Status(L"地址查詢成功：0x"+[&](){std::wostringstream o;o<<std::hex<<(unsigned long long)address;return o.str();}()+L" = "+Display(value.data()));
 }
 void FirstScan(){
  if(!hTarget){Status(L"請先附加程序");return;}
@@ -247,13 +270,13 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   Label(h,L"再次條件",12,88,60);hFilter=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,75,84,125,150,h,(HMENU)C_FILTER,nullptr,nullptr);
   const wchar_t*fs[]={L"精確數值",L"已變更",L"未變更",L"增加",L"減少"};for(auto s:fs)SendMessageW(hFilter,CB_ADDSTRING,0,(LPARAM)s);SendMessageW(hFilter,CB_SETCURSEL,0,0);
   Button(h,L"再次掃描",C_NEXT,210,83,90);Label(h,L"寫入",316,88,38);hWrite=CreateWindowW(L"EDIT",L"999",WS_CHILD|WS_VISIBLE|WS_BORDER,354,84,75,25,h,(HMENU)C_WRITEVAL,nullptr,nullptr);
-  Button(h,L"寫入選取",C_WRITE,438,83,90);Button(h,L"NPT影子測試",C_NPTVALUE,536,83,110);Button(h,L"NPT映射頁",C_NPTMAP,675,10,110);
-  hList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,12,122,760,405,h,(HMENU)C_LIST,nullptr,nullptr);
+  Button(h,L"寫入選取",C_WRITE,438,83,90);Button(h,L"NPT影子測試",C_NPTVALUE,536,83,110);Button(h,L"NPT映射頁",C_NPTMAP,675,10,110);\n  Label(h,L"指定地址",12,124,48);hAddress=CreateWindowW(L"EDIT",L"0x",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,64,120,210,25,h,(HMENU)C_ADDRESS,nullptr,nullptr);Button(h,L"查詢地址",C_ADDRSEARCH,284,119,90);
+  hList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,12,154,760,373,h,(HMENU)C_LIST,nullptr,nullptr);
   ListView_SetExtendedListViewStyle(hList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
   LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;c.pszText=(LPWSTR)L"Address";c.cx=240;ListView_InsertColumn(hList,0,&c);c.pszText=(LPWSTR)L"Value";c.cx=180;ListView_InsertColumn(hList,1,&c);
   hStatus=CreateWindowW(L"STATIC",L"就緒",WS_CHILD|WS_VISIBLE,12,535,760,25,h,(HMENU)C_STATUS,nullptr,nullptr);Refresh();return 0;
  }
- if(m==WM_COMMAND){switch(LOWORD(w)){case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_NPTTEST:RunNptTest();return 0;case C_NPTVALUE:RunNptProcessValueTest();return 0;case C_NPTMAP:MapSelectedPageToNpt();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
+ if(m==WM_COMMAND){switch(LOWORD(w)){case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_NPTTEST:RunNptTest();return 0;case C_NPTVALUE:RunNptProcessValueTest();return 0;case C_NPTMAP:MapSelectedPageToNpt();return 0;case C_ADDRSEARCH:SearchAddress();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
  if(m==WM_DESTROY){if(nptMapOwned){HANDLE d=CreateFileW(SVM_USER_DEVICE_PATH,GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);if(d!=INVALID_HANDLE_VALUE){DWORD bytes=0;SVM_STATUS ignored{};DeviceIoControl(d,IOCTL_SVM_FREE_VMCB,nullptr,0,&ignored,sizeof(ignored),&bytes,nullptr);CloseHandle(d);}nptMapOwned=false;}ClearTarget();PostQuitMessage(0);return 0;}return DefWindowProcW(h,m,w,l);
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
