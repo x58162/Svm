@@ -853,7 +853,7 @@ SvmVmrunPreflight(
         const ULONG64 expectedShadowGva = 0x40001000ULL + Context->LastNptValueOffset;
         RtlCopyMemory(expectedDualPayload + 2,
             &expectedOriginalGva, sizeof(expectedOriginalGva));
-        RtlCopyMemory(expectedDualPayload + 20,
+        RtlCopyMemory(expectedDualPayload + 26,
             &expectedShadowGva, sizeof(expectedShadowGva));
 
         if (RtlCompareMemory(Context->GuestMemory.CodePage,
