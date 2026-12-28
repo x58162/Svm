@@ -265,6 +265,32 @@ SvmNptMapPage(
 }
 
 NTSTATUS
+SvmNptUnmapPage(
+    _Inout_ PSVM_NPT_CONTEXT Context,
+    _In_ ULONG64 GuestPhysicalAddress
+    )
+{
+    if (Context == nullptr || !Context->Verified ||
+        (GuestPhysicalAddress & (SVM_NPT_PAGE_SIZE - 1)) != 0)
+        return STATUS_INVALID_PARAMETER;
+
+    PSVM_NPT_PAGE leaf = nullptr;
+    ULONG index = 0;
+    NTSTATUS status = SvmNptWalkToLeaf(
+        Context, GuestPhysicalAddress, FALSE, &leaf, &index, nullptr);
+    if (!NT_SUCCESS(status))
+        return status;
+
+    if ((leaf->Entry[index] & SVM_NPT_PRESENT) == 0)
+        return STATUS_NOT_FOUND;
+
+    leaf->Entry[index] = 0;
+    KeMemoryBarrier();
+    return (leaf->Entry[index] == 0) ? STATUS_SUCCESS : STATUS_DATA_ERROR;
+}
+
+
+NTSTATUS
 SvmNptSetPageWrite(
     _Inout_ PSVM_NPT_CONTEXT Context,
     _In_ ULONG64 GuestPhysicalAddress,
