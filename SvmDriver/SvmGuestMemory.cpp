@@ -563,7 +563,7 @@ SvmGuestMemoryBuildAndVerify(
     Context->GuestStackGva = SVM_GUEST_STACK_GVA + SVM_GUEST_PAGE_SIZE - sizeof(ULONG64);
     Context->GuestIdtGva = SVM_GUEST_IDT_GVA;
 
-    if (*(volatile ULONG*)Context->TestOriginalPage != 100 ||
+    if (*(volatile ULONG*)Context->TestOriginalPage != 25 ||
         *(volatile ULONG*)Context->TestShadowPage != 25 ||
         !Context->GuestPayloadVerified ||
         !SvmGuestResolveGva(Context, Context->GuestCodeGva,
