@@ -123,7 +123,7 @@ static bool ParseU64(const char* text, unsigned long long& value)
 {
     char* end = nullptr;
     value = std::strtoull(text, &end, 0);
-    return end != text && *end == '\\0';
+    return end != text && *end == '\0';
 }
 
 static int ListProcessRegions(
@@ -133,7 +133,7 @@ static int ListProcessRegions(
 {
     if (pid == 0 || pid > 0xFFFFFFFFULL)
     {
-        printf("Invalid PID.\\n");
+        printf("Invalid PID.\n");
         return 2;
     }
 
@@ -141,7 +141,7 @@ static int ListProcessRegions(
         FALSE, (DWORD)pid);
     if (!process)
     {
-        printf("[FAIL] OpenProcess PID=%llu error=%lu\\n", pid, GetLastError());
+        printf("[FAIL] OpenProcess PID=%llu error=%lu\n", pid, GetLastError());
         return 1;
     }
 
@@ -157,15 +157,15 @@ static int ListProcessRegions(
         if (requestedLength > (unsigned long long)(maxAddress - cursor))
         {
             CloseHandle(process);
-            printf("Requested range exceeds user address-space limit.\\n");
+            printf("Requested range exceeds user address-space limit.\n");
             return 2;
         }
         limit = cursor + (ULONG_PTR)requestedLength;
     }
 
-    printf("[ADDRESS SEARCH] PID=%llu Range=0x%llX-0x%llX\\n",
+    printf("[ADDRESS SEARCH] PID=%llu Range=0x%llX-0x%llX\n",
         pid, (unsigned long long)cursor, (unsigned long long)limit);
-    printf("BaseAddress       RegionSize        State    Protect  Type    \\n");
+    printf("BaseAddress       RegionSize        State    Protect  Type    \n");
 
     unsigned long long count = 0;
     while (cursor < limit)
@@ -197,16 +197,16 @@ static int ListProcessRegions(
             const char* type = mbi.Type == MEM_IMAGE ? "IMAGE" :
                 (mbi.Type == MEM_MAPPED ? "MAPPED" :
                 (mbi.Type == MEM_PRIVATE ? "PRIVATE" : "OTHER"));
-            printf("0x%016llX 0x%016llX COMMIT 0x%02lX   %-7s\\n",
+            printf("0x%016llX 0x%016llX COMMIT 0x%02X   %-7s\n",
                 (unsigned long long)shownBase,
                 (unsigned long long)(shownEnd - shownBase),
-                (unsigned long long)mbi.Protect, type);
+                (unsigned int)mbi.Protect, type);
             ++count;
         }
         cursor = regionEnd;
     }
 
-    printf("[ADDRESS SEARCH] %llu readable committed regions found.\\n", count);
+    printf("[ADDRESS SEARCH] %llu readable committed regions found.\n", count);
     CloseHandle(process);
     return 0;
 }
@@ -220,7 +220,7 @@ int main(int argc, char** argv)
             (argc >= 4 && !ParseU64(argv[3], base)) ||
             (argc >= 5 && !ParseU64(argv[4], length)))
         {
-            printf("Usage: SvmCommunicator.exe --regions PID [BASE [LENGTH]]\\n");
+            printf("Usage: SvmCommunicator.exe --regions PID [BASE [LENGTH]]\n");
             return 2;
         }
         return ListProcessRegions(pid, base, length);
