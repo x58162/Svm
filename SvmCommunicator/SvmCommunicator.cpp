@@ -32,6 +32,15 @@ static void PrintStatus(const SVM_STATUS& status)
         (status.Flags & SVM_FLAG_VMRUN_PASSED) ? "YES" : "NO");
     printf("VMCB Size          : 0x%lX\n", status.VmcbSize);
     printf("VMCB Alignment     : 0x%lX\n", status.VmcbAlignment);
+    printf("NPT Enabled        : %s\n", status.NptEnabled ? "YES" : "NO");
+    printf("NPT Test Executed  : %s\n", status.NptTestExecuted ? "YES" : "NO");
+    printf("NPT Test Passed    : %s\n", status.NptTestPassed ? "YES" : "NO");
+    if (status.NptTestExecuted)
+    {
+        printf("Guest Read Value   : %lu\n", status.GuestReadValue);
+        printf("Shadow Value       : %lu\n", status.ShadowWriteValue);
+        printf("Original Value     : %lu\n", status.OriginalValue);
+    }
     printf("NPT Fault Observed : %s\n", status.NptFaultObserved ? "YES" : "NO");
     if (status.NptFaultObserved)
     {
@@ -482,6 +491,23 @@ int main(int argc, char** argv)
             {
                 printf("[OK] RUN VMRUN CPU0 request completed.\n");
                 PrintStatus(status);
+                if ((status.Flags & SVM_FLAG_VMRUN_PASSED) == 0 ||
+                    status.NptTestExecuted == 0 ||
+                    status.NptTestPassed == 0 ||
+                    status.GuestReadValue != 25 ||
+                    status.ShadowWriteValue != 100 ||
+                    status.OriginalValue != 25)
+                {
+                    printf("[FAIL] VMRUN returned, but the synthetic NPT shadow/original test did not pass.\n");
+                    success = false;
+                }
+                else
+                {
+                    printf("[PASS] Synthetic NPT dual-page check: Guest read=%lu, Shadow=%lu, Original=%lu.\n",
+                        status.GuestReadValue,
+                        status.ShadowWriteValue,
+                        status.OriginalValue);
+                }
             }
         }
     }
