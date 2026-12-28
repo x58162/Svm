@@ -11,6 +11,7 @@ struct MLCAP_EVENT {
     ULONGLONG Tick;
     DWORD ApiId;
     ULONG_PTR SocketValue;
+    ULONG_PTR BufferAddress;
     DWORD Requested;
     LONG Result;
     DWORD Captured;
