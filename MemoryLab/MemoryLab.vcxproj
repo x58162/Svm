@@ -54,6 +54,8 @@
   <ItemGroup>
     <ProjectReference Include="MemoryLabHook.vcxproj">
       <Project>{5C9D7B23-0A9E-48A6-94D7-1A9D5C5DCCB1}</Project>
+      <SetConfiguration>Configuration=$(Configuration)</SetConfiguration>
+      <SetPlatform>Platform=x64</SetPlatform>
     </ProjectReference>
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
