@@ -910,10 +910,20 @@ SvmVmrunPreflight(
         RtlCopyMemory(expectedDualPayload + 74,
             &expectedShadowGva, sizeof(expectedShadowGva));
 
-        if (RtlCompareMemory(Context->GuestMemory.CodePage,
-                expectedDualPayload, sizeof(expectedDualPayload)) !=
-            sizeof(expectedDualPayload))
+        const SIZE_T dualPayloadMatch = RtlCompareMemory(
+            Context->GuestMemory.CodePage,
+            expectedDualPayload, sizeof(expectedDualPayload));
+        if (dualPayloadMatch != sizeof(expectedDualPayload))
+        {
+            const SIZE_T mismatchOffset = dualPayloadMatch;
+            const UCHAR actualByte =
+                static_cast<const UCHAR*>(Context->GuestMemory.CodePage)[mismatchOffset];
+            const UCHAR expectedByte = expectedDualPayload[mismatchOffset];
+            DbgPrint("[SVM][PREFLIGHT][FAIL] DUALREAD payload mismatch offset=%Iu actual=0x%02X expected=0x%02X length=%Iu; VMRUN refused\\n",
+                mismatchOffset, actualByte, expectedByte,
+                sizeof(expectedDualPayload));
             return STATUS_DATA_ERROR;
+        }
 
         const ULONG originalBeforeEntry = *(volatile ULONG*)(
             (PUCHAR)Context->TargetPageSystemVa + Context->LastNptValueOffset);
