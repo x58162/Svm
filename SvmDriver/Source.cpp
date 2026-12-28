@@ -879,7 +879,7 @@ SvmVmrunPreflight(
             return STATUS_INVALID_DEVICE_STATE;
 
         UCHAR expectedDualPayload[] = {
-            0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, original GVA
+            0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, same Guest GVA
             0x8B, 0x08,                   // mov ecx, [rax]
             0x48, 0xB8, 0x00,0x11,0x40,0x00,0,0,0,0, // mov rax, 0x401100
             0x89, 0x08,                   // mov [rax], ecx
@@ -1642,9 +1642,9 @@ static NTSTATUS PrepareProcessValueSnapshot(
         return STATUS_REVISION_MISMATCH;
     }
 
-    // The Guest page table maps the selected process VA to the synthetic
-    // TestData GPA. NPT then maps that GPA to the private Shadow HPA.
-    // The host process's original physical page is never exposed to Guest.
+    // Map the exact same numeric process VA inside the isolated Guest.
+    // Its Guest PTE points to TestDataGpa, whose NPT leaf points to the
+    // private Shadow HPA. The Host still accesses the pinned Original page.
     const ULONG64 guestPtGpa = Context->GuestMemory.GuestCr3 +
         (3 * SVM_GUEST_PAGE_SIZE);
     Context->GuestMemory.Pd->Entry[pdIndex] =
@@ -1659,55 +1659,45 @@ static NTSTATUS PrepareProcessValueSnapshot(
             (guestPtGpa & SVM_GUEST_ADDRESS_MASK) ||
         (Context->GuestMemory.Pt->Entry[ptIndex] & SVM_GUEST_ADDRESS_MASK) !=
             (Context->GuestMemory.TestDataGpa & SVM_GUEST_ADDRESS_MASK))
+    {
+        ReleaseTargetProcessPage(Context);
         return STATUS_DATA_ERROR;
+    }
 
-    // Copy the source page into an independent Shadow, then stage the
-    // replacement only in Shadow. Guest reads both the pinned Original HPA
-    // and Shadow HPA through separate GPA->HPA NPT mappings in one VMRUN.
+    // Copy the source page into an independent Shadow and stage the replacement.
     RtlCopyMemory(Context->GuestMemory.TestShadowPage,
         Context->GuestMemory.TestOriginalPage, SVM_GUEST_PAGE_SIZE);
     *(volatile ULONG*)((PUCHAR)Context->GuestMemory.TestShadowPage + pageOffset) =
         Request->ReplacementValue;
 
-    const ULONG64 originalGuestVa = 0x0000000040000000ULL;
-    const ULONG64 shadowGuestVa = originalGuestVa + SVM_GUEST_PAGE_SIZE;
-    ULONG64 originalGuestPa = 0;
-    ULONG64 shadowGuestPa = 0;
-    status = SvmGuestMemoryReserveGpa(&Context->GuestMemory, &originalGuestPa);
-    if (NT_SUCCESS(status))
-        status = SvmGuestMemoryReserveGpa(&Context->GuestMemory, &shadowGuestPa);
-    PHYSICAL_ADDRESS originalHostPa = MmGetPhysicalAddress(targetSystemVa);
-    if (NT_SUCCESS(status))
-    {
-        status = SvmGuestMemoryMapPage(
-            &Context->GuestMemory, &Context->Npt,
-            originalGuestVa, originalGuestPa, originalHostPa,
-            SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX);
-    }
-    if (NT_SUCCESS(status))
-    {
-        status = SvmGuestMemoryMapPage(
-            &Context->GuestMemory, &Context->Npt,
-            shadowGuestVa, shadowGuestPa, Context->GuestMemory.TestShadowHostPa,
-            SVM_GUEST_PTE_PRESENT | SVM_GUEST_PTE_WRITE |
-                SVM_GUEST_PTE_USER | SVM_GUEST_PTE_NX);
-    }
-    if (!NT_SUCCESS(status))
+    const ULONG64 sameGuestVa = Request->Address;
+    ULONG64 verifiedGuestPa = 0;
+    ULONG64 verifiedHostPa = 0;
+    status = SvmGuestMemoryVerifyPageMapping(
+        &Context->GuestMemory, &Context->Npt,
+        processPageVa, Context->GuestMemory.TestDataGpa,
+        Context->GuestMemory.TestShadowHostPa,
+        &verifiedGuestPa, &verifiedHostPa);
+    if (!NT_SUCCESS(status) ||
+        (verifiedGuestPa & SVM_GUEST_ADDRESS_MASK) !=
+            (Context->GuestMemory.TestDataGpa & SVM_GUEST_ADDRESS_MASK) ||
+        (verifiedHostPa & SVM_GUEST_ADDRESS_MASK) !=
+            ((ULONG64)Context->GuestMemory.TestShadowHostPa.QuadPart &
+                SVM_GUEST_ADDRESS_MASK))
     {
         ReleaseTargetProcessPage(Context);
-        return status;
+        return NT_SUCCESS(status) ? STATUS_DATA_ERROR : status;
     }
 
-    // Guest payload performs one Original read and three independent reads
-    // through the Shadow GVA. Results are stored in Guest stack scratch slots
-    // so VMEXIT verification can prove that repeated Guest reads remain on
-    // the Shadow HPA while the pinned host Original page stays unchanged.
+    // Guest payload performs four reads through the exact same GVA.
+    // Results are stored in Guest stack scratch slots; VMEXIT validation
+    // checks all reads against Shadow while Host Original remains unchanged.
     // RAX is used for addresses because it is architecturally saved by VMCB.
     static const UCHAR dualReadPayload[] = {
         0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, original GVA
         0x8B, 0x08,                   // mov ecx, [rax]
         0x48, 0xB8, 0x00,0x11,0x40,0x00,0,0,0,0,
-        0x89, 0x08,                   // store Original at [0x401100]
+        0x89, 0x08,                   // store read #1 at [0x401100]
         0x48, 0xB8, 0,0,0,0,0,0,0,0, // Shadow read #1
         0x8B, 0x10,
         0x48, 0xB8, 0x04,0x11,0x40,0x00,0,0,0,0,
@@ -1726,16 +1716,15 @@ static NTSTATUS PrepareProcessValueSnapshot(
     };
     RtlCopyMemory(Context->GuestMemory.CodePage,
         dualReadPayload, sizeof(dualReadPayload));
-    const ULONG64 originalReadAddress = originalGuestVa + pageOffset;
-    const ULONG64 shadowReadAddress = shadowGuestVa + pageOffset;
+    // All four loads use the exact same Guest virtual address.
     RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 2,
-        &originalReadAddress, sizeof(originalReadAddress));
+        &sameGuestVa, sizeof(sameGuestVa));
     RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 26,
-        &shadowReadAddress, sizeof(shadowReadAddress));
+        &sameGuestVa, sizeof(sameGuestVa));
     RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 50,
-        &shadowReadAddress, sizeof(shadowReadAddress));
+        &sameGuestVa, sizeof(sameGuestVa));
     RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 74,
-        &shadowReadAddress, sizeof(shadowReadAddress));
+        &sameGuestVa, sizeof(sameGuestVa));
     RtlZeroMemory((PUCHAR)Context->GuestMemory.StackPage + 0x100, 0x10);
 
     PUCHAR guestCode = (PUCHAR)Context->GuestMemory.CodePage;
@@ -1754,14 +1743,14 @@ static NTSTATUS PrepareProcessValueSnapshot(
         guestCode[100] == 0x31 && guestCode[101] == 0x0F &&
         guestCode[102] == 0x01 && guestCode[103] == 0xD9 &&
         guestCode[104] == 0xF4 &&
-        RtlCompareMemory(guestCode + 2, &originalReadAddress,
-            sizeof(originalReadAddress)) == sizeof(originalReadAddress) &&
-        RtlCompareMemory(guestCode + 26, &shadowReadAddress,
-            sizeof(shadowReadAddress)) == sizeof(shadowReadAddress) &&
-        RtlCompareMemory(guestCode + 50, &shadowReadAddress,
-            sizeof(shadowReadAddress)) == sizeof(shadowReadAddress) &&
-        RtlCompareMemory(guestCode + 74, &shadowReadAddress,
-            sizeof(shadowReadAddress)) == sizeof(shadowReadAddress);
+        RtlCompareMemory(guestCode + 2, &sameGuestVa,
+            sizeof(sameGuestVa)) == sizeof(sameGuestVa) &&
+        RtlCompareMemory(guestCode + 26, &sameGuestVa,
+            sizeof(sameGuestVa)) == sizeof(sameGuestVa) &&
+        RtlCompareMemory(guestCode + 50, &sameGuestVa,
+            sizeof(sameGuestVa)) == sizeof(sameGuestVa) &&
+        RtlCompareMemory(guestCode + 74, &sameGuestVa,
+            sizeof(sameGuestVa)) == sizeof(sameGuestVa);
     if (!Context->GuestMemory.GuestPayloadVerified)
     {
         ReleaseTargetProcessPage(Context);
@@ -1789,12 +1778,11 @@ static NTSTATUS PrepareProcessValueSnapshot(
     Context->VmrunPassed = FALSE;
     KeMemoryBarrier();
 
-    DbgPrint("[SVM][NPT][DUALREAD] PID=%lu targetVA=0x%llX OriginalGVA=0x%llX GPA=0x%llX HPA=0x%llX ShadowGVA=0x%llX GPA=0x%llX HPA=0x%llX Original=%lu Shadow=%lu\n",
-        Request->ProcessId, (unsigned long long)Request->Address,
-        (unsigned long long)originalGuestVa, (unsigned long long)originalGuestPa,
-        (unsigned long long)originalHostPa.QuadPart,
-        (unsigned long long)shadowGuestVa, (unsigned long long)shadowGuestPa,
-        (unsigned long long)Context->GuestMemory.TestShadowHostPa.QuadPart,
+    DbgPrint("[SVM][NPT][SAMEGVA] PID=%lu GVA=0x%llX GPA=0x%llX -> ShadowHPA=0x%llX; HostOriginalHPA=0x%llX Original=%lu GuestShadow=%lu\n",
+        Request->ProcessId, (unsigned long long)sameGuestVa,
+        (unsigned long long)verifiedGuestPa,
+        (unsigned long long)verifiedHostPa,
+        (unsigned long long)MmGetPhysicalAddress(targetSystemVa).QuadPart,
         observed, Request->ReplacementValue);
     return STATUS_SUCCESS;
 #endif
@@ -2697,36 +2685,38 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     {
         if (context->TargetPageSystemVa == nullptr)
             return STATUS_INVALID_DEVICE_STATE;
-        const ULONG guestOriginalRead = *(volatile ULONG*)(
+        const ULONG guestSameGvaRead1 = *(volatile ULONG*)(
             (PUCHAR)context->GuestMemory.StackPage + 0x100);
-        const ULONG guestShadowRead1 = *(volatile ULONG*)(
+        const ULONG guestSameGvaRead2 = *(volatile ULONG*)(
             (PUCHAR)context->GuestMemory.StackPage + 0x104);
-        const ULONG guestShadowRead2 = *(volatile ULONG*)(
+        const ULONG guestSameGvaRead3 = *(volatile ULONG*)(
             (PUCHAR)context->GuestMemory.StackPage + 0x108);
-        const ULONG guestShadowRead3 = *(volatile ULONG*)(
+        const ULONG guestSameGvaRead4 = *(volatile ULONG*)(
             (PUCHAR)context->GuestMemory.StackPage + 0x10C);
         const ULONG pinnedOriginal = *(volatile ULONG*)(
             (PUCHAR)context->TargetPageSystemVa + context->LastNptValueOffset);
-        if (guestOriginalRead != context->GuestMemory.TestExpectedValue ||
-            guestShadowRead1 != context->GuestMemory.TestReplacementValue ||
-            guestShadowRead2 != context->GuestMemory.TestReplacementValue ||
-            guestShadowRead3 != context->GuestMemory.TestReplacementValue ||
+        if (guestSameGvaRead1 != context->GuestMemory.TestReplacementValue ||
+            guestSameGvaRead2 != context->GuestMemory.TestReplacementValue ||
+            guestSameGvaRead3 != context->GuestMemory.TestReplacementValue ||
+            guestSameGvaRead4 != context->GuestMemory.TestReplacementValue ||
             pinnedOriginal != context->GuestMemory.TestExpectedValue)
         {
-            SVM_EVENT("[SVM][NPT][DUALREAD][FAIL] GuestOriginal=%lu expected=%lu ShadowReads=%lu/%lu/%lu expected=%lu HostOriginal=%lu expected=%lu\n",
-                guestOriginalRead, context->GuestMemory.TestExpectedValue,
-                guestShadowRead1, guestShadowRead2, guestShadowRead3,
+            SVM_EVENT("[SVM][NPT][SAMEGVA][FAIL] GVA=0x%llX GuestReads=%lu/%lu/%lu/%lu expected=%lu HostOriginal=%lu expected=%lu\n",
+                (unsigned long long)context->TargetProcessAddress,
+                guestSameGvaRead1, guestSameGvaRead2,
+                guestSameGvaRead3, guestSameGvaRead4,
                 context->GuestMemory.TestReplacementValue,
                 pinnedOriginal, context->GuestMemory.TestExpectedValue);
             return STATUS_DATA_ERROR;
         }
-        context->LastGuestOriginalRead = guestOriginalRead;
-        context->LastGuestShadowRead = guestShadowRead3;
+        context->LastGuestOriginalRead = guestSameGvaRead1;
+        context->LastGuestShadowRead = guestSameGvaRead4;
         context->LastNptOriginalValue = pinnedOriginal;
         context->VmrunPassed = TRUE;
-        SVM_EVENT("[SVM][NPT][DUALREAD] PASS GuestOriginal=%lu ShadowReads=%lu/%lu/%lu HostOriginal=%lu; repeated Guest reads stayed on Shadow HPA\n",
-            guestOriginalRead, guestShadowRead1, guestShadowRead2,
-            guestShadowRead3, pinnedOriginal);
+        SVM_EVENT("[SVM][NPT][SAMEGVA] PASS GVA=0x%llX GuestReads=%lu/%lu/%lu/%lu HostOriginal=%lu; one Guest GVA resolved to Shadow HPA; Host original stayed unchanged\n",
+            (unsigned long long)context->TargetProcessAddress,
+            guestSameGvaRead1, guestSameGvaRead2,
+            guestSameGvaRead3, guestSameGvaRead4, pinnedOriginal);
         return STATUS_SUCCESS;
     }
 #endif
