@@ -334,7 +334,7 @@ bool InjectMonitor(){
   if(!hCaptureMapping){Status(L"建立監控共享記憶體失敗，Win32="+std::to_wstring(GetLastError()));return false;}
   gCapture=static_cast<MLCAP_SHARED*>(MapViewOfFile(hCaptureMapping,FILE_MAP_ALL_ACCESS,0,0,sizeof(MLCAP_SHARED)));
   if(!gCapture){Status(L"映射監控共享記憶體失敗，Win32="+std::to_wstring(GetLastError()));CloseHandle(hCaptureMapping);hCaptureMapping=nullptr;return false;}
-  ZeroMemory(gCapture,sizeof(*gCapture));gCapture->Magic=MLCAP_MAGIC;gCapture->Version=2;gCapture->Enabled=1;
+  ZeroMemory(gCapture,sizeof(*gCapture));gCapture->Magic=MLCAP_MAGIC;gCapture->Version=MLCAP_VERSION;gCapture->Enabled=1;
   HANDLE query=OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ,FALSE,targetPid);
   if(!query){Status(L"無法查詢目標程序架構，Win32="+std::to_wstring(GetLastError()));CloseCapture();return false;}
   BOOL wow64=FALSE;
@@ -412,7 +412,7 @@ bool MonitorPassesFilter(const MLCAP_EVENT& e){
  return true;
 }
 void PollMonitor(){
- if(!gCapture||gCapture->Magic!=MLCAP_MAGIC)return;
+ if(!gCapture||gCapture->Magic!=MLCAP_MAGIC||gCapture->Version!=MLCAP_VERSION)return;
  LONG end=InterlockedCompareExchange(&gCapture->WriteIndex,0,0);
  if(end-gMonitorRead>MLCAP_SLOTS)gMonitorRead=end-MLCAP_SLOTS;
  while(gMonitorRead<end){
