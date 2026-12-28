@@ -25,7 +25,7 @@ enum class Kind { U8,I32,I64,F32,F64 };
 enum class Mode { Exact,Changed,Same,Increased,Decreased };
 struct Hit { uintptr_t address; std::vector<unsigned char> old; };
 HWND hProc,hType,hValue,hFilter,hWrite,hList,hStatus,hAddress,hMonitorCheck;
-HWND hMonitorWindow=nullptr,hMonitorList=nullptr,hMonitorDetail=nullptr,hMonitorApiFilter=nullptr,hMonitorMin=nullptr,hMonitorMax=nullptr,hMonitorHex=nullptr,hMonitorAscii=nullptr;
+HWND hMonitorWindow=nullptr,hMonitorList=nullptr,hMonitorDetail=nullptr,hMonitorApiFilter=nullptr,hMonitorMin=nullptr,hMonitorMax=nullptr,hMonitorHex=nullptr,hMonitorAscii=nullptr,hMonitorClear=nullptr,hMonitorToggle=nullptr;
 HANDLE hCaptureMapping=nullptr; MLCAP_SHARED* gCapture=nullptr; LONG gMonitorRead=0; std::vector<MLCAP_EVENT> gMonitorEvents;
 HANDLE hTarget=nullptr; DWORD targetPid=0; Kind kind=Kind::I32;
 std::vector<Hit> hits; bool baseline=false; bool nptMapOwned=false; bool nptRangeMapped=false; DWORD nptMappedPid=0; uintptr_t nptMappedAddress=0;
@@ -410,16 +410,17 @@ LRESULT CALLBACK MonitorProc(HWND h,UINT m,WPARAM w,LPARAM l){
   Label(h,L"最大包長",274,8,58);hMonitorMax=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_NUMBER,334,5,55,24,h,(HMENU)12,nullptr,nullptr);
   Label(h,L"Hex",400,8,28);hMonitorHex=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,430,5,130,24,h,(HMENU)13,nullptr,nullptr);
   Label(h,L"ASCII",570,8,38);hMonitorAscii=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,610,5,160,24,h,(HMENU)14,nullptr,nullptr);
-  hMonitorList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,8,38,760,250,h,nullptr,nullptr,nullptr);
+  hMonitorClear=CreateWindowW(L"BUTTON",L"清除紀錄",WS_CHILD|WS_VISIBLE,8,36,82,25,h,(HMENU)15,nullptr,nullptr);\n  hMonitorToggle=CreateWindowW(L"BUTTON",L"暫停擷取",WS_CHILD|WS_VISIBLE,98,36,90,25,h,(HMENU)16,nullptr,nullptr);\n  hMonitorList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,8,68,760,220,h,nullptr,nullptr,nullptr);
   ListView_SetExtendedListViewStyle(hMonitorList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
   const wchar_t* names[]={L"Tick (ms)",L"API",L"Socket",L"Buffer",L"Length",L"Return"};
   int widths[]={110,90,130,130,80,80};LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;
   for(int i=0;i<6;++i){c.pszText=(LPWSTR)names[i];c.cx=widths[i];ListView_InsertColumn(hMonitorList,i,&c);}
-  hMonitorDetail=CreateWindowW(L"EDIT",L"等待封包...",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL|WS_HSCROLL,8,298,760,200,h,(HMENU)1,nullptr,nullptr);
+  hMonitorDetail=CreateWindowW(L"EDIT",L"等待封包...",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL|WS_HSCROLL,8,308,760,190,h,(HMENU)1,nullptr,nullptr);
   SetTimer(h,1,100,nullptr);return 0;
  }
- if(m==WM_SIZE){int wdt=LOWORD(l),hgt=HIWORD(l);if(hMonitorList)MoveWindow(hMonitorList,8,38,wdt-16,(hgt-330)/2+130,TRUE);if(hMonitorDetail)MoveWindow(hMonitorDetail,8,(hgt-330)/2+184,wdt-16,hgt-((hgt-330)/2+192)-8,TRUE);return 0;}
+ if(m==WM_SIZE){int wdt=LOWORD(l),hgt=HIWORD(l);if(hMonitorClear)MoveWindow(hMonitorClear,8,36,82,25,TRUE);if(hMonitorToggle)MoveWindow(hMonitorToggle,98,36,90,25,TRUE);if(hMonitorList)MoveWindow(hMonitorList,8,68,wdt-16,(hgt-360)/2+130,TRUE);if(hMonitorDetail)MoveWindow(hMonitorDetail,8,(hgt-360)/2+194,wdt-16,hgt-((hgt-360)/2+202)-8,TRUE);return 0;}
  if(m==WM_TIMER){PollMonitor();return 0;}
+ if(m==WM_COMMAND){if(LOWORD(w)==15){gMonitorEvents.clear();ListView_DeleteAllItems(hMonitorList);SetWindowTextW(hMonitorDetail,L"已清除封包紀錄");return 0;}if(LOWORD(w)==16){LONG enabled=gCapture?InterlockedCompareExchange(&gCapture->Enabled,0,0):0;LONG next=enabled?0:1;if(gCapture)InterlockedExchange(&gCapture->Enabled,next);SetWindowTextW(hMonitorToggle,next?L"暫停擷取":L"繼續擷取");return 0;}}
  if(m==WM_NOTIFY&&((LPNMHDR)l)->hwndFrom==hMonitorList&&((LPNMHDR)l)->code==LVN_ITEMCHANGED){int r=ListView_GetNextItem(hMonitorList,-1,LVNI_SELECTED);UpdateMonitorDetail(r);return 0;}
  if(m==WM_CLOSE){if(gCapture)InterlockedExchange(&gCapture->Enabled,0);ShowWindow(h,SW_HIDE);if(hMonitorCheck)SendMessageW(hMonitorCheck,BM_SETCHECK,BST_UNCHECKED,0);return 0;}
  if(m==WM_DESTROY){KillTimer(h,1);return 0;}
