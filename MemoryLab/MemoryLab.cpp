@@ -339,6 +339,8 @@ bool InjectMonitor(){
   if(dll.empty()||GetFileAttributesW(dll.c_str())==INVALID_FILE_ATTRIBUTES){Status(L"找不到 MemoryLabHook.dll："+dll);CloseCapture();return false;}
   HANDLE process=OpenProcess(PROCESS_CREATE_THREAD|PROCESS_QUERY_INFORMATION|PROCESS_VM_OPERATION|PROCESS_VM_WRITE,FALSE,targetPid);
   if(!process){Status(L"無法開啟目標程序進行監控載入，Win32="+std::to_wstring(GetLastError()));CloseCapture();return false;}
+  BOOL targetWow64=FALSE;
+  if(IsWow64Process(process,&targetWow64)&&targetWow64){CloseHandle(process);Status(L"第一版 IAT 監控只支援 x64 目標程序");CloseCapture();return false;}
   SIZE_T bytes=(dll.size()+1)*sizeof(wchar_t);void* remote=VirtualAllocEx(process,nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
   if(!remote){Status(L"配置監控載入路徑失敗，Win32="+std::to_wstring(GetLastError()));CloseHandle(process);CloseCapture();return false;}
   BOOL wrote=WriteProcessMemory(process,remote,dll.c_str(),bytes,nullptr);
