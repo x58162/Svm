@@ -159,7 +159,18 @@ void RunNptProcessValueTest(){
  wchar_t text[128]{};GetWindowTextW(hWrite,text,128);wchar_t* end=nullptr;
  unsigned long replacement=wcstoul(text,&end,0);
  if(end==text||*end||replacement>0xFFFFFFFFUL){Status(L"替換值格式錯誤");return;}
- ULONG expected=0;memcpy(&expected,hits[row].old.data(),sizeof(expected));
+ // Refresh the selected address immediately before submitting the NPT request.
+ // The scan result's cached value may be stale while the target process keeps running.
+ ULONG expected=0;
+ unsigned char currentValue[sizeof(ULONG)]{};
+ if(!Read(hits[row].address,currentValue,sizeof(currentValue))){
+  Status(L"讀取選取地址的即時值失敗，Win32="+std::to_wstring(GetLastError()));
+  return;
+ }
+ memcpy(&expected,currentValue,sizeof(expected));
+ hits[row].old.assign(currentValue,currentValue+sizeof(currentValue));
+ ShowHits();
+ ListView_SetItemState(hList,row,LVIS_SELECTED,LVIS_SELECTED);
  SVM_PROCESS_VALUE_REQUEST request{};request.ProcessId=targetPid;request.Address=(ULONG64)hits[row].address;
  request.ExpectedValue=expected;request.ReplacementValue=(ULONG)replacement;
  HANDLE d=CreateFileW(SVM_USER_DEVICE_PATH,GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
