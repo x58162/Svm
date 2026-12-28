@@ -63,6 +63,12 @@ SvmNptMapPage(
 
 _IRQL_requires_(PASSIVE_LEVEL)
 NTSTATUS
+SvmNptUnmapPage(
+    _Inout_ PSVM_NPT_CONTEXT Context,
+    _In_ ULONG64 GuestPhysicalAddress
+    );
+
+NTSTATUS
 SvmNptSetPageWrite(
     _Inout_ PSVM_NPT_CONTEXT Context,
     _In_ ULONG64 GuestPhysicalAddress,
