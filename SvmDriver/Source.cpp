@@ -153,11 +153,27 @@ static VOID ReleaseTargetProcessRange(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
             ((ULONG64)page * SVM_GUEST_PAGE_SIZE);
         NTSTATUS unmapStatus = SvmGuestMemoryUnmapPage(
             &Context->GuestMemory, &Context->Npt, guestVa);
+
+        // The Guest PTE may already have been cleared by an earlier partial
+        // cleanup while its NPT leaf remains. Use the recorded GPA as a
+        // second path so the backing shadow page is never freed while an
+        // NPT translation can still reference it.
+        if (unmapStatus == STATUS_NOT_FOUND)
+        {
+            const ULONG64 guestPa =
+                Context->TargetRangePages[page].GuestPhysicalAddress;
+            if (guestPa != 0)
+                unmapStatus = SvmNptUnmapPage(&Context->Npt, guestPa);
+        }
+
+        // STATUS_NOT_FOUND from both paths means neither translation remains.
         if (!NT_SUCCESS(unmapStatus) && unmapStatus != STATUS_NOT_FOUND)
         {
-            SVM_EVENT("[SVM][NPT][UNMAP][FAIL] page=%lu/%lu GVA=0x%llX status=0x%08X; backing retained\\n",
+            SVM_EVENT("[SVM][NPT][UNMAP][FAIL] page=%lu/%lu GVA=0x%llX GPA=0x%llX status=0x%08X; backing retained\\n",
                 page + 1, Context->TargetRangeMappedPageCount,
-                (unsigned long long)guestVa, unmapStatus);
+                (unsigned long long)guestVa,
+                (unsigned long long)Context->TargetRangePages[page].GuestPhysicalAddress,
+                unmapStatus);
             return;
         }
     }
