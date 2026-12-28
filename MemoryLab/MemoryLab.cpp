@@ -353,7 +353,16 @@ bool InjectMonitor(){
     DWORD e=GetLastError();Status(L"啟動 x86 載入助手失敗，Win32="+std::to_wstring(e));CloseCapture();return false;
    }
    DWORD wait=WaitForSingleObject(pi.hProcess,20000),code=0;
-   if(wait==WAIT_OBJECT_0&&GetExitCodeProcess(pi.hProcess,&code)&&code==0)loaded=true;
+   if(wait==WAIT_TIMEOUT){
+    TerminateProcess(pi.hProcess,ERROR_TIMEOUT);
+    WaitForSingleObject(pi.hProcess,5000);
+    Status(L"x86 載入助手逾時，已停止助手程序。");
+   }else if(wait==WAIT_OBJECT_0&&GetExitCodeProcess(pi.hProcess,&code)){
+    if(code==0)loaded=true;
+    else Status(L"x86 載入助手失敗，ExitCode="+std::to_wstring(code));
+   }else{
+    Status(L"等待 x86 載入助手失敗，Win32="+std::to_wstring(GetLastError()));
+   }
    CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
   }else{
    HANDLE target=OpenProcess(PROCESS_CREATE_THREAD|PROCESS_QUERY_INFORMATION|PROCESS_VM_OPERATION|PROCESS_VM_WRITE,FALSE,targetPid);
