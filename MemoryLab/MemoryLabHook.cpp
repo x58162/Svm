@@ -13,19 +13,23 @@ namespace {
 constexpr LONG kSlots = 256;
 constexpr DWORD kPayload = 512;
 constexpr DWORD kMagic = 0x4D4C4341; // MLCA
+constexpr DWORD kVersion = 3;
 enum Api : DWORD { ApiSend = 1, ApiSendTo = 2, ApiWSASend = 3, ApiWSASendTo = 4 };
 
- #pragma pack(push, 8)
+#pragma pack(push, 1)
 struct Event {
     volatile LONG Ready;
+    DWORD Reserved0;
     ULONGLONG Tick;
     DWORD ApiId;
+    DWORD Reserved1;
     ULONGLONG SocketValue;
     ULONGLONG BufferAddress;
     DWORD Requested;
     LONG Result;
     DWORD Captured;
     BYTE Data[kPayload];
+    DWORD ReservedTail;
 };
 struct Shared {
     DWORD Magic;
@@ -35,6 +39,8 @@ struct Shared {
     Event Events[kSlots];
 };
 #pragma pack(pop)
+static_assert(sizeof(Event) == 568, "capture event ABI mismatch");
+static_assert(offsetof(Shared, Events) == 16, "capture shared ABI mismatch");
 Shared* gShared = nullptr;
 decltype(&::send) gSend = nullptr;
 decltype(&::sendto) gSendTo = nullptr;
@@ -166,6 +172,9 @@ DWORD WINAPI Worker(void*) {
     if (!map) return 0;
     gShared = static_cast<Shared*>(MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)));
     if (!gShared) { CloseHandle(map); return 0; }
+    if (gShared->Magic != kMagic || gShared->Version != kVersion) {
+        UnmapViewOfFile(gShared); gShared = nullptr; CloseHandle(map); return 0;
+    }
     auto stop = gStop;
     while (WaitForSingleObject(stop, 500) == WAIT_TIMEOUT) {
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
