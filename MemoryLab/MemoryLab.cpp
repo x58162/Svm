@@ -356,7 +356,7 @@ bool InjectMonitor(){
 void UpdateMonitorDetail(int row){
  if(row<0||(size_t)row>=gMonitorEvents.size())return;
  const auto&e=gMonitorEvents[row];std::wostringstream o;
- o<<L"API: "<<(e.ApiId==1?L"send":e.ApiId==2?L"sendto":L"unknown")<<L"\r\nSocket: 0x"<<std::hex<<e.SocketValue<<std::dec
+ o<<L"API: "<<(e.ApiId==1?L"send":e.ApiId==2?L"sendto":e.ApiId==3?L"WSASend":e.ApiId==4?L"WSASendTo":L"unknown")<<L"\r\nSocket: 0x"<<std::hex<<e.SocketValue<<std::dec
   <<L"\r\nBuffer: 0x"<<e.BufferAddress<<L"\r\nRequested: "<<e.Requested<<L" bytes\r\nReturn: "<<e.Result<<L"\r\nCaptured: "<<e.Captured<<L" bytes\r\n\r\nHEX\r\n";
  for(DWORD i=0;i<e.Captured;++i){wchar_t b[8]{};swprintf_s(b,L"%02X ",e.Data[i]);o<<b;if((i+1)%16==0)o<<L"\r\n";}
  o<<L"\r\nASCII\r\n";for(DWORD i=0;i<e.Captured;++i){wchar_t c=(e.Data[i]>=32&&e.Data[i]<=126)?(wchar_t)e.Data[i]:L'.';o<<c;}
@@ -366,6 +366,8 @@ bool MonitorPassesFilter(const MLCAP_EVENT& e){
  int api=(int)SendMessageW(hMonitorApiFilter,CB_GETCURSEL,0,0);
  if(api==1&&e.ApiId!=1)return false;
  if(api==2&&e.ApiId!=2)return false;
+ if(api==3&&e.ApiId!=3)return false;
+ if(api==4&&e.ApiId!=4)return false;
  wchar_t minText[32]{},maxText[32]{},hexText[256]{},asciiText[256]{};
  GetWindowTextW(hMonitorMin,minText,32);GetWindowTextW(hMonitorMax,maxText,32);
  GetWindowTextW(hMonitorHex,hexText,256);GetWindowTextW(hMonitorAscii,asciiText,256);
@@ -396,14 +398,14 @@ void PollMonitor(){
   int row=ListView_GetItemCount(hMonitorList);wchar_t t[32]{},sock[40]{},buf[40]{},len[32]{},ret[32]{};
   swprintf_s(t,L"%llu",e.Tick);swprintf_s(sock,L"0x%llX",(unsigned long long)e.SocketValue);swprintf_s(buf,L"0x%llX",(unsigned long long)e.BufferAddress);swprintf_s(len,L"%lu",e.Requested);swprintf_s(ret,L"%ld",e.Result);
   LVITEMW it{};it.mask=LVIF_TEXT;it.iItem=row;it.pszText=t;row=ListView_InsertItem(hMonitorList,&it);
-  ListView_SetItemText(hMonitorList,row,1,(LPWSTR)(e.ApiId==1?L"send":L"sendto"));ListView_SetItemText(hMonitorList,row,2,sock);ListView_SetItemText(hMonitorList,row,3,buf);ListView_SetItemText(hMonitorList,row,4,len);ListView_SetItemText(hMonitorList,row,5,ret);
+  ListView_SetItemText(hMonitorList,row,1,(LPWSTR)(e.ApiId==1?L"send":e.ApiId==2?L"sendto":e.ApiId==3?L"WSASend":L"WSASendTo"));ListView_SetItemText(hMonitorList,row,2,sock);ListView_SetItemText(hMonitorList,row,3,buf);ListView_SetItemText(hMonitorList,row,4,len);ListView_SetItemText(hMonitorList,row,5,ret);
   if(row>=0){ListView_SetItemState(hMonitorList,row,LVIS_SELECTED,LVIS_SELECTED);UpdateMonitorDetail((int)gMonitorEvents.size()-1);}
  }
 }
 LRESULT CALLBACK MonitorProc(HWND h,UINT m,WPARAM w,LPARAM l){
  if(m==WM_CREATE){
   Label(h,L"API",8,8,28);hMonitorApiFilter=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,40,5,100,180,h,(HMENU)10,nullptr,nullptr);
-  const wchar_t* apis[]={L"全部",L"send",L"sendto"};for(auto a:apis)SendMessageW(hMonitorApiFilter,CB_ADDSTRING,0,(LPARAM)a);SendMessageW(hMonitorApiFilter,CB_SETCURSEL,0,0);
+  const wchar_t* apis[]={L"全部",L"send",L"sendto",L"WSASend",L"WSASendTo"};for(auto a:apis)SendMessageW(hMonitorApiFilter,CB_ADDSTRING,0,(LPARAM)a);SendMessageW(hMonitorApiFilter,CB_SETCURSEL,0,0);
   Label(h,L"最小包長",150,8,58);hMonitorMin=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_NUMBER,210,5,55,24,h,(HMENU)11,nullptr,nullptr);
   Label(h,L"最大包長",274,8,58);hMonitorMax=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_NUMBER,334,5,55,24,h,(HMENU)12,nullptr,nullptr);
   Label(h,L"Hex",400,8,28);hMonitorHex=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,430,5,130,24,h,(HMENU)13,nullptr,nullptr);
@@ -432,7 +434,7 @@ bool ShowMonitorWindow(){
 }
 void ToggleMonitor(){
  bool enabled=SendMessageW(hMonitorCheck,BM_GETCHECK,0,0)==BST_CHECKED;
- if(enabled){if(!InjectMonitor()){SendMessageW(hMonitorCheck,BM_SETCHECK,BST_UNCHECKED,0);return;}if(!ShowMonitorWindow()){Status(L"監控視窗建立失敗");return;}Status(L"Send IAT 監控已啟動；目前支援 send / sendto。");}
+ if(enabled){if(!InjectMonitor()){SendMessageW(hMonitorCheck,BM_SETCHECK,BST_UNCHECKED,0);return;}if(!ShowMonitorWindow()){Status(L"監控視窗建立失敗");return;}Status(L"Send IAT 監控已啟動；目前支援 send / sendto / WSASend / WSASendTo。");}
  else {if(gCapture)InterlockedExchange(&gCapture->Enabled,0);if(hMonitorWindow)ShowWindow(hMonitorWindow,SW_HIDE);Status(L"封包監控已暫停；Hook 保留至目標程序結束。");}
 }
 
