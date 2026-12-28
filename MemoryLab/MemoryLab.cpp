@@ -24,7 +24,7 @@ enum class Kind { U8,I32,I64,F32,F64 };
 enum class Mode { Exact,Changed,Same,Increased,Decreased };
 struct Hit { uintptr_t address; std::vector<unsigned char> old; };
 HWND hProc,hType,hValue,hFilter,hWrite,hList,hStatus,hAddress,hMonitorCheck;
-HWND hMonitorWindow=nullptr,hMonitorList=nullptr,hMonitorDetail=nullptr;
+HWND hMonitorWindow=nullptr,hMonitorList=nullptr,hMonitorDetail=nullptr,hMonitorApiFilter=nullptr,hMonitorMin=nullptr,hMonitorMax=nullptr,hMonitorHex=nullptr,hMonitorAscii=nullptr;
 HANDLE hCaptureMapping=nullptr; MLCAP_SHARED* gCapture=nullptr; LONG gMonitorRead=0; std::vector<MLCAP_EVENT> gMonitorEvents;
 HANDLE hTarget=nullptr; DWORD targetPid=0; Kind kind=Kind::I32;
 std::vector<Hit> hits; bool baseline=false; bool nptMapOwned=false; bool nptRangeMapped=false; DWORD nptMappedPid=0; uintptr_t nptMappedAddress=0;
@@ -358,6 +358,25 @@ void UpdateMonitorDetail(int row){
  o<<L"\r\nASCII\r\n";for(DWORD i=0;i<e.Captured;++i){wchar_t c=(e.Data[i]>=32&&e.Data[i]<=126)?(wchar_t)e.Data[i]:L'.';o<<c;}
  SetWindowTextW(hMonitorDetail,o.str().c_str());
 }
+bool MonitorPassesFilter(const MLCAP_EVENT& e){
+ int api=(int)SendMessageW(hMonitorApiFilter,CB_GETCURSEL,0,0);
+ if(api==1&&e.ApiId!=1)return false;
+ if(api==2&&e.ApiId!=2)return false;
+ wchar_t minText[32]{},maxText[32]{},hexText[256]{},asciiText[256]{};
+ GetWindowTextW(hMonitorMin,minText,32);GetWindowTextW(hMonitorMax,maxText,32);
+ GetWindowTextW(hMonitorHex,hexText,256);GetWindowTextW(hMonitorAscii,asciiText,256);
+ wchar_t* end=nullptr;
+ if(minText[0]){unsigned long v=wcstoul(minText,&end,10);if(end==minText||e.Requested<v)return false;}
+ if(maxText[0]){unsigned long v=wcstoul(maxText,&end,10);if(end==maxText||e.Requested>v)return false;}
+ std::wstring hex,ascii;hex.reserve(e.Captured*3);ascii.reserve(e.Captured);
+ for(DWORD i=0;i<e.Captured;++i){wchar_t b[4]{};swprintf_s(b,L"%02X",e.Data[i]);if(i)hex+=L' ';hex+=b;ascii+=(e.Data[i]>=32&&e.Data[i]<=126)?(wchar_t)e.Data[i]:L'.';}
+ std::wstring hq=hexText,aq=asciiText;
+ std::transform(hq.begin(),hq.end(),hq.begin(),[](wchar_t c){return (wchar_t)towupper(c);});
+ std::transform(hex.begin(),hex.end(),hex.begin(),[](wchar_t c){return (wchar_t)towupper(c);});
+ if(!hq.empty()&&hex.find(hq)==std::wstring::npos)return false;
+ if(!aq.empty()&&ascii.find(aq)==std::wstring::npos)return false;
+ return true;
+}
 void PollMonitor(){
  if(!gCapture||gCapture->Magic!=MLCAP_MAGIC)return;
  LONG end=InterlockedCompareExchange(&gCapture->WriteIndex,0,0);
@@ -366,8 +385,10 @@ void PollMonitor(){
   LONG index=gMonitorRead++;auto&src=gCapture->Events[(DWORD)index%MLCAP_SLOTS];
   if(InterlockedCompareExchange(&src.Ready,0,0)!=index+1)break;
   MLCAP_EVENT e{};memcpy(&e,&src,sizeof(e));
-  if(InterlockedCompareExchange(&src.Ready,0,0)!=index+1)continue;
-  gMonitorEvents.push_back(e);if(gMonitorEvents.size()>MLCAP_SLOTS)gMonitorEvents.erase(gMonitorEvents.begin());
+  if(InterlockedCompareExchange(&src.Ready,0,0)!=index+1)break;
+  if(!MonitorPassesFilter(e))continue;
+  if(gMonitorEvents.size()>=MLCAP_SLOTS){gMonitorEvents.erase(gMonitorEvents.begin());if(ListView_GetItemCount(hMonitorList)>0)ListView_DeleteItem(hMonitorList,0);}
+  gMonitorEvents.push_back(e);
   int row=ListView_GetItemCount(hMonitorList);wchar_t t[32]{},sock[40]{},len[32]{},ret[32]{};
   swprintf_s(t,L"%llu",e.Tick);swprintf_s(sock,L"0x%llX",(unsigned long long)e.SocketValue);swprintf_s(len,L"%lu",e.Requested);swprintf_s(ret,L"%ld",e.Result);
   LVITEMW it{};it.mask=LVIF_TEXT;it.iItem=row;it.pszText=t;row=ListView_InsertItem(hMonitorList,&it);
@@ -377,15 +398,21 @@ void PollMonitor(){
 }
 LRESULT CALLBACK MonitorProc(HWND h,UINT m,WPARAM w,LPARAM l){
  if(m==WM_CREATE){
-  hMonitorList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,8,8,760,260,h,nullptr,nullptr,nullptr);
+  Label(h,L"API",8,8,28);hMonitorApiFilter=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,40,5,100,180,h,(HMENU)10,nullptr,nullptr);
+  const wchar_t* apis[]={L"全部",L"send",L"sendto"};for(auto a:apis)SendMessageW(hMonitorApiFilter,CB_ADDSTRING,0,(LPARAM)a);SendMessageW(hMonitorApiFilter,CB_SETCURSEL,0,0);
+  Label(h,L"最小包長",150,8,58);hMonitorMin=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_NUMBER,210,5,55,24,h,(HMENU)11,nullptr,nullptr);
+  Label(h,L"最大包長",274,8,58);hMonitorMax=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_NUMBER,334,5,55,24,h,(HMENU)12,nullptr,nullptr);
+  Label(h,L"Hex",400,8,28);hMonitorHex=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,430,5,130,24,h,(HMENU)13,nullptr,nullptr);
+  Label(h,L"ASCII",570,8,38);hMonitorAscii=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,610,5,160,24,h,(HMENU)14,nullptr,nullptr);
+  hMonitorList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,8,38,760,250,h,nullptr,nullptr,nullptr);
   ListView_SetExtendedListViewStyle(hMonitorList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
   const wchar_t* names[]={L"Tick (ms)",L"API",L"Socket",L"Length",L"Return"};
   int widths[]={110,90,150,90,80};LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;
   for(int i=0;i<5;++i){c.pszText=(LPWSTR)names[i];c.cx=widths[i];ListView_InsertColumn(hMonitorList,i,&c);}
-  hMonitorDetail=CreateWindowW(L"EDIT",L"等待封包...",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL|WS_HSCROLL,8,278,760,220,h,(HMENU)1,nullptr,nullptr);
+  hMonitorDetail=CreateWindowW(L"EDIT",L"等待封包...",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL|WS_HSCROLL,8,298,760,200,h,(HMENU)1,nullptr,nullptr);
   SetTimer(h,1,100,nullptr);return 0;
  }
- if(m==WM_SIZE){int wdt=LOWORD(l),hgt=HIWORD(l);if(hMonitorList)MoveWindow(hMonitorList,8,8,wdt-16,(hgt-290)/2+130,TRUE);if(hMonitorDetail)MoveWindow(hMonitorDetail,8,(hgt-290)/2+146,wdt-16,hgt-((hgt-290)/2+154)-8,TRUE);return 0;}
+ if(m==WM_SIZE){int wdt=LOWORD(l),hgt=HIWORD(l);if(hMonitorList)MoveWindow(hMonitorList,8,38,wdt-16,(hgt-330)/2+130,TRUE);if(hMonitorDetail)MoveWindow(hMonitorDetail,8,(hgt-330)/2+184,wdt-16,hgt-((hgt-330)/2+192)-8,TRUE);return 0;}
  if(m==WM_TIMER){PollMonitor();return 0;}
  if(m==WM_NOTIFY&&((LPNMHDR)l)->hwndFrom==hMonitorList&&((LPNMHDR)l)->code==LVN_ITEMCHANGED){int r=ListView_GetNextItem(hMonitorList,-1,LVNI_SELECTED);UpdateMonitorDetail(r);return 0;}
  if(m==WM_CLOSE){if(gCapture)InterlockedExchange(&gCapture->Enabled,0);ShowWindow(h,SW_HIDE);if(hMonitorCheck)SendMessageW(hMonitorCheck,BM_SETCHECK,BST_UNCHECKED,0);return 0;}
