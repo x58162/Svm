@@ -12,7 +12,7 @@ namespace {
 constexpr LONG kSlots = 256;
 constexpr DWORD kPayload = 512;
 constexpr DWORD kMagic = 0x4D4C4341; // MLCA
-enum Api : DWORD { ApiSend = 1, ApiSendTo = 2 };
+enum Api : DWORD { ApiSend = 1, ApiSendTo = 2, ApiWSASend = 3, ApiWSASendTo = 4 };
 
 struct Event {
     volatile LONG Ready;
@@ -35,9 +35,11 @@ struct Shared {
 Shared* gShared = nullptr;
 decltype(&::send) gSend = nullptr;
 decltype(&::sendto) gSendTo = nullptr;
+    decltype(&::WSASend) gWSASend = nullptr;
+    decltype(&::WSASendTo) gWSASendTo = nullptr;
 HANDLE gStop = nullptr;
 
-void Record(DWORD api, SOCKET s, const char* data, int len, int result) {
+void Record(DWORD api, SOCKET s, const char* data, int len, int result, int captureOverride = -1) {
     Shared* p = gShared;
     if (!p || p->Magic != kMagic || !p->Enabled || !data || len <= 0) return;
     LONG slot = InterlockedIncrement(&p->WriteIndex) - 1;
@@ -49,7 +51,7 @@ void Record(DWORD api, SOCKET s, const char* data, int len, int result) {
     e.BufferAddress = (ULONG_PTR)data;
     e.Requested = (DWORD)len;
     e.Result = result;
-    int actual = (result > 0) ? ((result < len) ? result : len) : 0;
+    int actual = captureOverride >= 0 ? captureOverride : ((result > 0) ? ((result < len) ? result : len) : 0);
     e.Captured = (DWORD)((actual < (int)kPayload) ? actual : kPayload);
     __try { memcpy(e.Data, data, e.Captured); }
     __except (EXCEPTION_EXECUTE_HANDLER) { e.Captured = 0; }
@@ -68,6 +70,41 @@ int WSAAPI HookSendTo(SOCKET s, const char* b, int n, int f, const sockaddr* to,
     return r;
 }
 
+int WSAAPI HookWSASend(SOCKET s, LPWSABUF bufs, DWORD count, LPDWORD sent, DWORD flags, LPWSAOVERLAPPED ov, LPWSAOVERLAPPED_COMPLETION_ROUTINE cb) {
+    char snapshot[kPayload]{};
+    DWORD total = 0, copied = 0;
+    __try {
+        for (DWORD i = 0; i < count && copied < kPayload; ++i) {
+            DWORD take = bufs[i].len;
+            if (take > kPayload - copied) take = kPayload - copied;
+            if (take) memcpy(snapshot + copied, bufs[i].buf, take);
+            copied += take;
+            if (MAXDWORD - total < bufs[i].len) { total = MAXDWORD; break; }
+            total += bufs[i].len;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { copied = 0; }
+    int r = gWSASend ? gWSASend(s, bufs, count, sent, flags, ov, cb) : SOCKET_ERROR;
+    Record(ApiWSASend, s, snapshot, (int)((total > INT_MAX) ? INT_MAX : total), r, (int)copied);
+    return r;
+}
+int WSAAPI HookWSASendTo(SOCKET s, LPWSABUF bufs, DWORD count, LPDWORD sent, DWORD flags, const sockaddr* to, int tolen, LPWSAOVERLAPPED ov, LPWSAOVERLAPPED_COMPLETION_ROUTINE cb) {
+    char snapshot[kPayload]{};
+    DWORD total = 0, copied = 0;
+    __try {
+        for (DWORD i = 0; i < count && copied < kPayload; ++i) {
+            DWORD take = bufs[i].len;
+            if (take > kPayload - copied) take = kPayload - copied;
+            if (take) memcpy(snapshot + copied, bufs[i].buf, take);
+            copied += take;
+            if (MAXDWORD - total < bufs[i].len) { total = MAXDWORD; break; }
+            total += bufs[i].len;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { copied = 0; }
+    int r = gWSASendTo ? gWSASendTo(s, bufs, count, sent, flags, to, tolen, ov, cb) : SOCKET_ERROR;
+    Record(ApiWSASendTo, s, snapshot, (int)((total > INT_MAX) ? INT_MAX : total), r, (int)copied);
+    return r;
+}
+
 bool PatchModule(HMODULE mod) {
     if (!mod) return false;
     auto base = reinterpret_cast<BYTE*>(mod);
@@ -82,6 +119,8 @@ bool PatchModule(HMODULE mod) {
     HMODULE ws2 = GetModuleHandleW(L"ws2_32.dll");
     if (!gSend && ws2) gSend = reinterpret_cast<decltype(gSend)>(GetProcAddress(ws2, "send"));
     if (!gSendTo && ws2) gSendTo = reinterpret_cast<decltype(gSendTo)>(GetProcAddress(ws2, "sendto"));
+    if (!gWSASend && ws2) gWSASend = reinterpret_cast<decltype(gWSASend)>(GetProcAddress(ws2, "WSASend"));
+    if (!gWSASendTo && ws2) gWSASendTo = reinterpret_cast<decltype(gWSASendTo)>(GetProcAddress(ws2, "WSASendTo"));
     for (; desc->Name; ++desc) {
         const char* dll = reinterpret_cast<const char*>(base + desc->Name);
         if (_stricmp(dll, "ws2_32.dll") != 0) continue;
@@ -94,11 +133,15 @@ bool PatchModule(HMODULE mod) {
                 auto ibn = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData);
                 if (strcmp(reinterpret_cast<char*>(ibn->Name), "send") == 0) replacement = reinterpret_cast<FARPROC>(&HookSend);
                 else if (strcmp(reinterpret_cast<char*>(ibn->Name), "sendto") == 0) replacement = reinterpret_cast<FARPROC>(&HookSendTo);
+                else if (strcmp(reinterpret_cast<char*>(ibn->Name), "WSASend") == 0) replacement = reinterpret_cast<FARPROC>(&HookWSASend);
+                else if (strcmp(reinterpret_cast<char*>(ibn->Name), "WSASendTo") == 0) replacement = reinterpret_cast<FARPROC>(&HookWSASendTo);
                 ++names;
             } else {
                 FARPROC current = reinterpret_cast<FARPROC>(funcs->u1.Function);
                 if (gSend && current == reinterpret_cast<FARPROC>(gSend)) replacement = reinterpret_cast<FARPROC>(&HookSend);
                 else if (gSendTo && current == reinterpret_cast<FARPROC>(gSendTo)) replacement = reinterpret_cast<FARPROC>(&HookSendTo);
+                else if (gWSASend && current == reinterpret_cast<FARPROC>(gWSASend)) replacement = reinterpret_cast<FARPROC>(&HookWSASend);
+                else if (gWSASendTo && current == reinterpret_cast<FARPROC>(gWSASendTo)) replacement = reinterpret_cast<FARPROC>(&HookWSASendTo);
             }
             if (!replacement || reinterpret_cast<FARPROC>(funcs->u1.Function) == replacement) continue;
             DWORD old = 0;
