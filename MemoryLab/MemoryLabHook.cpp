@@ -4,6 +4,7 @@
 #include <Winsock2.h>
 #include <Ws2tcpip.h>
 #include <cstdint>
+#include <climits>
 #include <cstring>
 
 #pragma comment(lib, "Ws2_32.lib")
