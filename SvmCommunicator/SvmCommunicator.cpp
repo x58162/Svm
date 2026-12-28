@@ -118,8 +118,114 @@ static bool SendRequest(
     return true;
 }
 
+
+static bool ParseU64(const char* text, unsigned long long& value)
+{
+    char* end = nullptr;
+    value = std::strtoull(text, &end, 0);
+    return end != text && *end == '\\0';
+}
+
+static int ListProcessRegions(
+    unsigned long long pid,
+    unsigned long long requestedBase,
+    unsigned long long requestedLength)
+{
+    if (pid == 0 || pid > 0xFFFFFFFFULL)
+    {
+        printf("Invalid PID.\\n");
+        return 2;
+    }
+
+    HANDLE process = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
+        FALSE, (DWORD)pid);
+    if (!process)
+    {
+        printf("[FAIL] OpenProcess PID=%llu error=%lu\\n", pid, GetLastError());
+        return 1;
+    }
+
+    SYSTEM_INFO si = {};
+    GetSystemInfo(&si);
+    const ULONG_PTR minAddress = (ULONG_PTR)si.lpMinimumApplicationAddress;
+    const ULONG_PTR maxAddress = (ULONG_PTR)si.lpMaximumApplicationAddress;
+    ULONG_PTR cursor = requestedBase ? (ULONG_PTR)requestedBase : minAddress;
+    if (cursor < minAddress) cursor = minAddress;
+    ULONG_PTR limit = maxAddress;
+    if (requestedLength)
+    {
+        if (requestedLength > (unsigned long long)(maxAddress - cursor))
+        {
+            CloseHandle(process);
+            printf("Requested range exceeds user address-space limit.\\n");
+            return 2;
+        }
+        limit = cursor + (ULONG_PTR)requestedLength;
+    }
+
+    printf("[ADDRESS SEARCH] PID=%llu Range=0x%llX-0x%llX\\n",
+        pid, (unsigned long long)cursor, (unsigned long long)limit);
+    printf("BaseAddress       RegionSize        State    Protect  Type    \\n");
+
+    unsigned long long count = 0;
+    while (cursor < limit)
+    {
+        MEMORY_BASIC_INFORMATION mbi = {};
+        SIZE_T queried = VirtualQueryEx(process, (LPCVOID)cursor, &mbi, sizeof(mbi));
+        if (queried != sizeof(mbi))
+        {
+            const ULONG_PTR next = cursor + si.dwPageSize;
+            if (next <= cursor) break;
+            cursor = next;
+            continue;
+        }
+
+        const ULONG_PTR regionBase = (ULONG_PTR)mbi.BaseAddress;
+        const ULONG_PTR regionEnd = regionBase + mbi.RegionSize;
+        if (regionEnd <= cursor) break;
+
+        const DWORD protection = mbi.Protect & 0xFF;
+        const bool readable = protection == PAGE_READONLY ||
+            protection == PAGE_READWRITE || protection == PAGE_WRITECOPY ||
+            protection == PAGE_EXECUTE_READ || protection == PAGE_EXECUTE_READWRITE ||
+            protection == PAGE_EXECUTE_WRITECOPY;
+        if (mbi.State == MEM_COMMIT && readable &&
+            (mbi.Protect & PAGE_GUARD) == 0)
+        {
+            const ULONG_PTR shownBase = regionBase < cursor ? cursor : regionBase;
+            const ULONG_PTR shownEnd = regionEnd > limit ? limit : regionEnd;
+            const char* type = mbi.Type == MEM_IMAGE ? "IMAGE" :
+                (mbi.Type == MEM_MAPPED ? "MAPPED" :
+                (mbi.Type == MEM_PRIVATE ? "PRIVATE" : "OTHER"));
+            printf("0x%016llX 0x%016llX COMMIT 0x%02lX   %-7s\\n",
+                (unsigned long long)shownBase,
+                (unsigned long long)(shownEnd - shownBase),
+                (unsigned long long)mbi.Protect, type);
+            ++count;
+        }
+        cursor = regionEnd;
+    }
+
+    printf("[ADDRESS SEARCH] %llu readable committed regions found.\\n", count);
+    CloseHandle(process);
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
+    if (argc >= 3 && argc <= 5 && std::strcmp(argv[1], "--regions") == 0)
+    {
+        unsigned long long pid = 0, base = 0, length = 0;
+        if (!ParseU64(argv[2], pid) ||
+            (argc >= 4 && !ParseU64(argv[3], base)) ||
+            (argc >= 5 && !ParseU64(argv[4], length)))
+        {
+            printf("Usage: SvmCommunicator.exe --regions PID [BASE [LENGTH]]\\n");
+            return 2;
+        }
+        return ListProcessRegions(pid, base, length);
+    }
+
     const bool requestVmrun = (argc == 2 && std::strcmp(argv[1], "--vmrun") == 0);
     const bool requestRangeMap =
         (argc == 5 && std::strcmp(argv[1], "--map-range") == 0);
