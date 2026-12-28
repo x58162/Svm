@@ -108,15 +108,20 @@ static VOID ReleaseTargetProcessPage(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
 {
     if (Context == nullptr)
         return;
-    if (Context->NptWriteFaultExpected && Context->Npt.Verified)
+    if (Context->NptWriteFaultExpected)
     {
-        NTSTATUS permissionStatus = SvmNptSetPageWrite(
-            &Context->Npt,
-            Context->GuestMemory.TestDataGpa & SVM_NPT_ADDRESS_MASK,
-            TRUE);
-        if (!NT_SUCCESS(permissionStatus))
-            DbgPrint("[SVM][NPF] Failed to restore NPT write permission during cleanup: 0x%08X\\n",
-                permissionStatus);
+        if (Context->Npt.Verified)
+        {
+            NTSTATUS permissionStatus = SvmNptSetPageWrite(
+                &Context->Npt,
+                Context->GuestMemory.TestDataGpa & SVM_NPT_ADDRESS_MASK,
+                TRUE);
+            if (NT_SUCCESS(permissionStatus))
+                Context->NptWriteFaultExpected = FALSE;
+            else
+                DbgPrint("[SVM][NPF] Failed to restore NPT write permission during cleanup: 0x%08X\\n",
+                    permissionStatus);
+        }
     }
     if (Context->TargetPageMdl != nullptr)
     {
@@ -2929,8 +2934,11 @@ static NTSTATUS DispatchDeviceControl(
             {
                 status = RunSingleCpuVmrunSmokeTest();
                 SVM_EVENT("[SVM][NPT][PROCESS] VMRUN pipeline returned NTSTATUS=0x%08X\\n", status);
-                ReleaseTargetProcessPage(&g_ProcessorContexts[0]);
             }
+
+            // Always unwind the process-page MDL and any armed NPT permission
+            // change, including failures partway through snapshot preparation.
+            ReleaseTargetProcessPage(&g_ProcessorContexts[0]);
         }
     }
     else if (controlCode == IOCTL_SVM_MAP_PROCESS_RANGE)
@@ -3026,8 +3034,7 @@ static NTSTATUS DispatchDeviceControl(
                 nptContext->GuestMemory.TestShadowPage != nullptr &&
                 nptContext->GuestMemory.TestOriginalPage != nullptr)
             {
-                const ULONG64 valueOffset =
-                    nptContext->TargetProcessAddress & (SVM_GUEST_PAGE_SIZE - 1);
+                const ULONG64 valueOffset = nptContext->LastNptValueOffset;
                 ULONG shadowValue = *(volatile ULONG*)(
                     (PUCHAR)nptContext->GuestMemory.TestShadowPage + valueOffset);
                 ULONG originalValue = *(volatile ULONG*)(
