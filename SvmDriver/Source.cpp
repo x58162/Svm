@@ -883,10 +883,18 @@ SvmVmrunPreflight(
             0x8B, 0x08,                   // mov ecx, [rax]
             0x48, 0xB8, 0x00,0x11,0x40,0x00,0,0,0,0, // mov rax, 0x401100
             0x89, 0x08,                   // mov [rax], ecx
-            0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, shadow GVA
-            0x8B, 0x10,                   // mov edx, [rax]
-            0x48, 0xB8, 0x04,0x11,0x40,0x00,0,0,0,0, // mov rax, 0x401104
-            0x89, 0x10,                   // mov [rax], edx
+            0x48, 0xB8, 0,0,0,0,0,0,0,0, // shadow read #1
+            0x8B, 0x10,
+            0x48, 0xB8, 0x04,0x11,0x40,0x00,0,0,0,0,
+            0x89, 0x10,
+            0x48, 0xB8, 0,0,0,0,0,0,0,0, // shadow read #2
+            0x8B, 0x10,
+            0x48, 0xB8, 0x08,0x11,0x40,0x00,0,0,0,0,
+            0x89, 0x10,
+            0x48, 0xB8, 0,0,0,0,0,0,0,0, // shadow read #3
+            0x8B, 0x10,
+            0x48, 0xB8, 0x0C,0x11,0x40,0x00,0,0,0,0,
+            0x89, 0x10,
             0xB8, 0x53, 0x56, 0x4D, 0x31,
             0x0F, 0x01, 0xD9,
             0xF4
@@ -896,6 +904,10 @@ SvmVmrunPreflight(
         RtlCopyMemory(expectedDualPayload + 2,
             &expectedOriginalGva, sizeof(expectedOriginalGva));
         RtlCopyMemory(expectedDualPayload + 26,
+            &expectedShadowGva, sizeof(expectedShadowGva));
+        RtlCopyMemory(expectedDualPayload + 50,
+            &expectedShadowGva, sizeof(expectedShadowGva));
+        RtlCopyMemory(expectedDualPayload + 74,
             &expectedShadowGva, sizeof(expectedShadowGva));
 
         if (RtlCompareMemory(Context->GuestMemory.CodePage,
@@ -1686,25 +1698,31 @@ static NTSTATUS PrepareProcessValueSnapshot(
         return status;
     }
 
-    // Guest payload:
-    //   ECX = dword [pinned Original mapping + page offset]
-    //   EDX = dword [private Shadow mapping + page offset]
-    //   EAX = SVM1; VMMCALL
-    // Store both Guest read results into the already mapped Guest stack page.
-    // This avoids relying on RCX/RDX surviving the C++ VMRUN wrapper: VMCB
-    // architecturally saves RAX, while the other GPRs are not in Save State.
+    // Guest payload performs one Original read and three independent reads
+    // through the Shadow GVA. Results are stored in Guest stack scratch slots
+    // so VMEXIT verification can prove that repeated Guest reads remain on
+    // the Shadow HPA while the pinned host Original page stays unchanged.
+    // RAX is used for addresses because it is architecturally saved by VMCB.
     static const UCHAR dualReadPayload[] = {
         0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, original GVA
         0x8B, 0x08,                   // mov ecx, [rax]
-        0x48, 0xB8, 0x00,0x11,0x40,0x00,0,0,0,0, // mov rax, Guest stack scratch 0x401100
-        0x89, 0x08,                   // mov [rax], ecx
-        0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, shadow GVA
-        0x8B, 0x10,                   // mov edx, [rax]
-        0x48, 0xB8, 0x04,0x11,0x40,0x00,0,0,0,0, // mov rax, Guest stack scratch 0x401104
-        0x89, 0x10,                   // mov [rax], edx
-        0xB8, 0x53, 0x56, 0x4D, 0x31,// mov eax, SVM1
-        0x0F, 0x01, 0xD9,             // vmmcall
-        0xF4                          // hlt
+        0x48, 0xB8, 0x00,0x11,0x40,0x00,0,0,0,0,
+        0x89, 0x08,                   // store Original at [0x401100]
+        0x48, 0xB8, 0,0,0,0,0,0,0,0, // Shadow read #1
+        0x8B, 0x10,
+        0x48, 0xB8, 0x04,0x11,0x40,0x00,0,0,0,0,
+        0x89, 0x10,                   // store Shadow #1 at [0x401104]
+        0x48, 0xB8, 0,0,0,0,0,0,0,0, // Shadow read #2
+        0x8B, 0x10,
+        0x48, 0xB8, 0x08,0x11,0x40,0x00,0,0,0,0,
+        0x89, 0x10,                   // store Shadow #2 at [0x401108]
+        0x48, 0xB8, 0,0,0,0,0,0,0,0, // Shadow read #3
+        0x8B, 0x10,
+        0x48, 0xB8, 0x0C,0x11,0x40,0x00,0,0,0,0,
+        0x89, 0x10,                   // store Shadow #3 at [0x40110C]
+        0xB8, 0x53, 0x56, 0x4D, 0x31,
+        0x0F, 0x01, 0xD9,
+        0xF4
     };
     RtlCopyMemory(Context->GuestMemory.CodePage,
         dualReadPayload, sizeof(dualReadPayload));
@@ -1714,27 +1732,35 @@ static NTSTATUS PrepareProcessValueSnapshot(
         &originalReadAddress, sizeof(originalReadAddress));
     RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 26,
         &shadowReadAddress, sizeof(shadowReadAddress));
-    *(volatile ULONG*)((PUCHAR)Context->GuestMemory.StackPage + 0x100) = 0;
-    *(volatile ULONG*)((PUCHAR)Context->GuestMemory.StackPage + 0x104) = 0;
+    RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 50,
+        &shadowReadAddress, sizeof(shadowReadAddress));
+    RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 74,
+        &shadowReadAddress, sizeof(shadowReadAddress));
+    RtlZeroMemory((PUCHAR)Context->GuestMemory.StackPage + 0x100, 0x10);
 
     PUCHAR guestCode = (PUCHAR)Context->GuestMemory.CodePage;
     Context->GuestMemory.GuestPayloadVerified =
         guestCode[0] == 0x48 && guestCode[1] == 0xB8 &&
         guestCode[10] == 0x8B && guestCode[11] == 0x08 &&
-        guestCode[12] == 0x48 && guestCode[13] == 0xB8 &&
         guestCode[22] == 0x89 && guestCode[23] == 0x08 &&
-        guestCode[24] == 0x48 && guestCode[25] == 0xB8 &&
         guestCode[34] == 0x8B && guestCode[35] == 0x10 &&
-        guestCode[36] == 0x48 && guestCode[37] == 0xB8 &&
         guestCode[46] == 0x89 && guestCode[47] == 0x10 &&
-        guestCode[48] == 0xB8 && guestCode[49] == 0x53 &&
-        guestCode[50] == 0x56 && guestCode[51] == 0x4D &&
-        guestCode[52] == 0x31 && guestCode[53] == 0x0F &&
-        guestCode[54] == 0x01 && guestCode[55] == 0xD9 &&
-        guestCode[56] == 0xF4 &&
+        guestCode[58] == 0x8B && guestCode[59] == 0x10 &&
+        guestCode[70] == 0x89 && guestCode[71] == 0x10 &&
+        guestCode[82] == 0x8B && guestCode[83] == 0x10 &&
+        guestCode[94] == 0x89 && guestCode[95] == 0x10 &&
+        guestCode[96] == 0xB8 && guestCode[97] == 0x53 &&
+        guestCode[98] == 0x56 && guestCode[99] == 0x4D &&
+        guestCode[100] == 0x31 && guestCode[101] == 0x0F &&
+        guestCode[102] == 0x01 && guestCode[103] == 0xD9 &&
+        guestCode[104] == 0xF4 &&
         RtlCompareMemory(guestCode + 2, &originalReadAddress,
             sizeof(originalReadAddress)) == sizeof(originalReadAddress) &&
         RtlCompareMemory(guestCode + 26, &shadowReadAddress,
+            sizeof(shadowReadAddress)) == sizeof(shadowReadAddress) &&
+        RtlCompareMemory(guestCode + 50, &shadowReadAddress,
+            sizeof(shadowReadAddress)) == sizeof(shadowReadAddress) &&
+        RtlCompareMemory(guestCode + 74, &shadowReadAddress,
             sizeof(shadowReadAddress)) == sizeof(shadowReadAddress);
     if (!Context->GuestMemory.GuestPayloadVerified)
     {
@@ -2673,26 +2699,34 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
             return STATUS_INVALID_DEVICE_STATE;
         const ULONG guestOriginalRead = *(volatile ULONG*)(
             (PUCHAR)context->GuestMemory.StackPage + 0x100);
-        const ULONG guestShadowRead = *(volatile ULONG*)(
+        const ULONG guestShadowRead1 = *(volatile ULONG*)(
             (PUCHAR)context->GuestMemory.StackPage + 0x104);
+        const ULONG guestShadowRead2 = *(volatile ULONG*)(
+            (PUCHAR)context->GuestMemory.StackPage + 0x108);
+        const ULONG guestShadowRead3 = *(volatile ULONG*)(
+            (PUCHAR)context->GuestMemory.StackPage + 0x10C);
         const ULONG pinnedOriginal = *(volatile ULONG*)(
             (PUCHAR)context->TargetPageSystemVa + context->LastNptValueOffset);
         if (guestOriginalRead != context->GuestMemory.TestExpectedValue ||
-            guestShadowRead != context->GuestMemory.TestReplacementValue ||
+            guestShadowRead1 != context->GuestMemory.TestReplacementValue ||
+            guestShadowRead2 != context->GuestMemory.TestReplacementValue ||
+            guestShadowRead3 != context->GuestMemory.TestReplacementValue ||
             pinnedOriginal != context->GuestMemory.TestExpectedValue)
         {
-            SVM_EVENT("[SVM][NPT][DUALREAD][FAIL] GuestOriginal=%lu expected=%lu GuestShadow=%lu expected=%lu HostOriginal=%lu expected=%lu\n",
+            SVM_EVENT("[SVM][NPT][DUALREAD][FAIL] GuestOriginal=%lu expected=%lu ShadowReads=%lu/%lu/%lu expected=%lu HostOriginal=%lu expected=%lu\n",
                 guestOriginalRead, context->GuestMemory.TestExpectedValue,
-                guestShadowRead, context->GuestMemory.TestReplacementValue,
+                guestShadowRead1, guestShadowRead2, guestShadowRead3,
+                context->GuestMemory.TestReplacementValue,
                 pinnedOriginal, context->GuestMemory.TestExpectedValue);
             return STATUS_DATA_ERROR;
         }
         context->LastGuestOriginalRead = guestOriginalRead;
-        context->LastGuestShadowRead = guestShadowRead;
+        context->LastGuestShadowRead = guestShadowRead3;
         context->LastNptOriginalValue = pinnedOriginal;
         context->VmrunPassed = TRUE;
-        SVM_EVENT("[SVM][NPT][DUALREAD] PASS GuestOriginal=%lu GuestShadow=%lu HostOriginal=%lu; one VMRUN, two GPA->HPA mappings\n",
-            guestOriginalRead, guestShadowRead, pinnedOriginal);
+        SVM_EVENT("[SVM][NPT][DUALREAD] PASS GuestOriginal=%lu ShadowReads=%lu/%lu/%lu HostOriginal=%lu; repeated Guest reads stayed on Shadow HPA\n",
+            guestOriginalRead, guestShadowRead1, guestShadowRead2,
+            guestShadowRead3, pinnedOriginal);
         return STATUS_SUCCESS;
     }
 #endif
