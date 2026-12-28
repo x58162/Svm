@@ -3,6 +3,7 @@
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 #include "..\\include\\SvmShared.h"
+#include "MemoryLabCapture.h"
 #include <TlHelp32.h>
 #include <CommCtrl.h>
 #include <cstdint>
@@ -18,11 +19,11 @@
 #include <iomanip>
 #pragma comment(lib, "Comctl32.lib")
 
-enum { C_PROCESS=1001,C_REFRESH,C_ATTACH,C_TYPE,C_VALUE,C_FIRST,C_FILTER,C_NEXT,C_WRITEVAL,C_WRITE,C_NPTTEST,C_NPTVALUE,C_LIST,C_STATUS,C_NPTMAP,C_ADDRESS,C_ADDRSEARCH,C_NPTUNMAP };
+enum { C_PROCESS=1001,C_REFRESH,C_ATTACH,C_TYPE,C_VALUE,C_FIRST,C_FILTER,C_NEXT,C_WRITEVAL,C_WRITE,C_NPTTEST,C_NPTVALUE,C_LIST,C_STATUS,C_NPTMAP,C_ADDRESS,C_ADDRSEARCH,C_NPTUNMAP,C_MONITOR };
 enum class Kind { U8,I32,I64,F32,F64 };
 enum class Mode { Exact,Changed,Same,Increased,Decreased };
 struct Hit { uintptr_t address; std::vector<unsigned char> old; };
-HWND hProc,hType,hValue,hFilter,hWrite,hList,hStatus,hAddress;
+HWND hProc,hType,hValue,hFilter,hWrite,hList,hStatus,hAddress,hMonitorCheck;\nHWND hMonitorWindow=nullptr,hMonitorList=nullptr,hMonitorDetail=nullptr;\nHANDLE hCaptureMapping=nullptr; MLCAP_SHARED* gCapture=nullptr; LONG gMonitorRead=0; std::vector<MLCAP_EVENT> gMonitorEvents;
 HANDLE hTarget=nullptr; DWORD targetPid=0; Kind kind=Kind::I32;
 std::vector<Hit> hits; bool baseline=false; bool nptMapOwned=false; bool nptRangeMapped=false; DWORD nptMappedPid=0; uintptr_t nptMappedAddress=0;
 constexpr size_t MAX_HITS=100000, CHUNK=1<<20;
@@ -98,7 +99,7 @@ void Attach(){
  DWORD pid=(DWORD)SendMessageW(hProc,CB_GETITEMDATA,i,0);
  HANDLE h=OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ|PROCESS_VM_WRITE|PROCESS_VM_OPERATION,FALSE,pid);
  if(!h){Status(L"附加失敗，Win32="+std::to_wstring(GetLastError()));return;}
- if(!ClearTarget()){CloseHandle(h);return;}hTarget=h;targetPid=pid;Status(L"已附加 PID "+std::to_wstring(pid));
+ if(!ClearTarget()){CloseHandle(h);return;}CloseCapture();if(hMonitorCheck)SendMessageW(hMonitorCheck,BM_SETCHECK,BST_UNCHECKED,0);hTarget=h;targetPid=pid;Status(L"已附加 PID "+std::to_wstring(pid));
 }
 bool Read(uintptr_t a,unsigned char*p,size_t n){SIZE_T z=0;return ReadProcessMemory(hTarget,(LPCVOID)a,p,n,&z)&&z==n;}
 void ShowHits(){
@@ -310,6 +311,98 @@ void WriteHit(){
  hits[r].old=verify;ShowHits();ListView_SetItemState(hList,r,LVIS_SELECTED,LVIS_SELECTED);
  Status(L"寫入並讀回驗證成功：地址值="+Display(verify.data())+L"。這是一般程序記憶體寫入。");
 }
+
+std::wstring MonitorDllPath(){
+ wchar_t path[MAX_PATH]{};DWORD n=GetModuleFileNameW(nullptr,path,MAX_PATH);if(!n||n>=MAX_PATH)return L"";
+ std::wstring p(path);auto slash=p.find_last_of(L"\\/");if(slash==std::wstring::npos)return L"";
+ return p.substr(0,slash+1)+L"MemoryLabHook.dll";
+}
+void CloseCapture(){
+ if(gCapture){InterlockedExchange(&gCapture->Enabled,0);UnmapViewOfFile(gCapture);gCapture=nullptr;}
+ if(hCaptureMapping){CloseHandle(hCaptureMapping);hCaptureMapping=nullptr;}
+ gMonitorRead=0;gMonitorEvents.clear();
+}
+bool InjectMonitor(){
+ if(!hTarget||!targetPid){Status(L"請先附加目標程序");return false;}
+ if(!gCapture){
+  wchar_t name[96]{};swprintf_s(name,L"Local\\MemoryLabCapture_%lu",targetPid);
+  hCaptureMapping=CreateFileMappingW(INVALID_HANDLE_VALUE,nullptr,PAGE_READWRITE,0,(DWORD)sizeof(MLCAP_SHARED),name);
+  if(!hCaptureMapping){Status(L"建立監控共享記憶體失敗，Win32="+std::to_wstring(GetLastError()));return false;}
+  gCapture=static_cast<MLCAP_SHARED*>(MapViewOfFile(hCaptureMapping,FILE_MAP_ALL_ACCESS,0,0,sizeof(MLCAP_SHARED)));
+  if(!gCapture){Status(L"映射監控共享記憶體失敗，Win32="+std::to_wstring(GetLastError()));CloseHandle(hCaptureMapping);hCaptureMapping=nullptr;return false;}
+  ZeroMemory(gCapture,sizeof(*gCapture));gCapture->Magic=MLCAP_MAGIC;gCapture->Version=1;gCapture->Enabled=1;
+  std::wstring dll=MonitorDllPath();
+  if(dll.empty()||GetFileAttributesW(dll.c_str())==INVALID_FILE_ATTRIBUTES){Status(L"找不到 MemoryLabHook.dll："+dll);CloseCapture();return false;}
+  HANDLE process=OpenProcess(PROCESS_CREATE_THREAD|PROCESS_QUERY_INFORMATION|PROCESS_VM_OPERATION|PROCESS_VM_WRITE,FALSE,targetPid);
+  if(!process){Status(L"無法開啟目標程序進行監控載入，Win32="+std::to_wstring(GetLastError()));CloseCapture();return false;}
+  SIZE_T bytes=(dll.size()+1)*sizeof(wchar_t);void* remote=VirtualAllocEx(process,nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+  if(!remote){Status(L"配置監控載入路徑失敗，Win32="+std::to_wstring(GetLastError()));CloseHandle(process);CloseCapture();return false;}
+  BOOL wrote=WriteProcessMemory(process,remote,dll.c_str(),bytes,nullptr);
+  HMODULE kernel=GetModuleHandleW(L"kernel32.dll");auto load=reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(kernel,"LoadLibraryW"));
+  HANDLE thread=wrote?CreateRemoteThread(process,nullptr,0,load,remote,0,nullptr):nullptr;
+  bool loaded=false;
+  if(thread){WaitForSingleObject(thread,10000);DWORD code=0;if(GetExitCodeThread(thread,&code)&&code!=0)loaded=true;CloseHandle(thread);}
+  DWORD error=GetLastError();VirtualFreeEx(process,remote,0,MEM_RELEASE);CloseHandle(process);
+  if(!loaded){Status(L"IAT 監控 DLL 載入失敗，Win32="+std::to_wstring(error));CloseCapture();return false;}
+ }else InterlockedExchange(&gCapture->Enabled,1);
+ return true;
+}
+void UpdateMonitorDetail(int row){
+ if(row<0||(size_t)row>=gMonitorEvents.size())return;
+ const auto&e=gMonitorEvents[row];std::wostringstream o;
+ o<<L"API: "<<(e.ApiId==1?L"send":e.ApiId==2?L"sendto":L"unknown")<<L"\r\nSocket: 0x"<<std::hex<<e.SocketValue<<std::dec
+  <<L"\r\nRequested: "<<e.Requested<<L" bytes\r\nReturn: "<<e.Result<<L"\r\nCaptured: "<<e.Captured<<L" bytes\r\n\r\nHEX\r\n";
+ for(DWORD i=0;i<e.Captured;++i){wchar_t b[8]{};swprintf_s(b,L"%02X ",e.Data[i]);o<<b;if((i+1)%16==0)o<<L"\r\n";}
+ o<<L"\r\nASCII\r\n";for(DWORD i=0;i<e.Captured;++i){wchar_t c=(e.Data[i]>=32&&e.Data[i]<=126)?(wchar_t)e.Data[i]:L'.';o<<c;}
+ SetWindowTextW(hMonitorDetail,o.str().c_str());
+}
+void PollMonitor(){
+ if(!gCapture||gCapture->Magic!=MLCAP_MAGIC)return;
+ LONG end=InterlockedCompareExchange(&gCapture->WriteIndex,0,0);
+ if(end-gMonitorRead>MLCAP_SLOTS)gMonitorRead=end-MLCAP_SLOTS;
+ while(gMonitorRead<end){
+  LONG index=gMonitorRead++;auto&src=gCapture->Events[(DWORD)index%MLCAP_SLOTS];
+  if(InterlockedCompareExchange(&src.Ready,0,0)!=index+1)continue;
+  MLCAP_EVENT e{};memcpy(&e,&src,sizeof(e));
+  if(InterlockedCompareExchange(&src.Ready,0,0)!=index+1)continue;
+  gMonitorEvents.push_back(e);if(gMonitorEvents.size()>MLCAP_SLOTS)gMonitorEvents.erase(gMonitorEvents.begin());
+  int row=ListView_GetItemCount(hMonitorList);wchar_t t[32]{},sock[40]{},len[32]{},ret[32]{};
+  swprintf_s(t,L"%llu",e.Tick);swprintf_s(sock,L"0x%llX",(unsigned long long)e.SocketValue);swprintf_s(len,L"%lu",e.Requested);swprintf_s(ret,L"%ld",e.Result);
+  LVITEMW it{};it.mask=LVIF_TEXT;it.iItem=row;it.pszText=t;row=ListView_InsertItem(hMonitorList,&it);
+  ListView_SetItemText(hMonitorList,row,1,(LPWSTR)(e.ApiId==1?L"send":L"sendto"));ListView_SetItemText(hMonitorList,row,2,sock);ListView_SetItemText(hMonitorList,row,3,len);ListView_SetItemText(hMonitorList,row,4,ret);
+  if(row>=0){ListView_SetItemState(hMonitorList,row,LVIS_SELECTED,LVIS_SELECTED);UpdateMonitorDetail((int)gMonitorEvents.size()-1);}
+ }
+}
+LRESULT CALLBACK MonitorProc(HWND h,UINT m,WPARAM w,LPARAM l){
+ if(m==WM_CREATE){
+  hMonitorList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,8,8,760,260,h,nullptr,nullptr,nullptr);
+  ListView_SetExtendedListViewStyle(hMonitorList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
+  const wchar_t* names[]={L"Tick (ms)",L"API",L"Socket",L"Length",L"Return"};
+  int widths[]={110,90,150,90,80};LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;
+  for(int i=0;i<5;++i){c.pszText=(LPWSTR)names[i];c.cx=widths[i];ListView_InsertColumn(hMonitorList,i,&c);}
+  hMonitorDetail=CreateWindowW(L"EDIT",L"等待封包...",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_MULTILINE|ES_AUTOVSCROLL|ES_READONLY|WS_VSCROLL|WS_HSCROLL,8,278,760,220,h,(HMENU)1,nullptr,nullptr);
+  SetTimer(h,1,100,nullptr);return 0;
+ }
+ if(m==WM_SIZE){int wdt=LOWORD(l),hgt=HIWORD(l);if(hMonitorList)MoveWindow(hMonitorList,8,8,wdt-16,(hgt-290)/2+130,TRUE);if(hMonitorDetail)MoveWindow(hMonitorDetail,8,(hgt-290)/2+146,wdt-16,hgt-((hgt-290)/2+154)-8,TRUE);return 0;}
+ if(m==WM_TIMER){PollMonitor();return 0;}
+ if(m==WM_NOTIFY&&((LPNMHDR)l)->hwndFrom==hMonitorList&&((LPNMHDR)l)->code==LVN_ITEMCHANGED){int r=ListView_GetNextItem(hMonitorList,-1,LVNI_SELECTED);UpdateMonitorDetail(r);return 0;}
+ if(m==WM_CLOSE){if(gCapture)InterlockedExchange(&gCapture->Enabled,0);ShowWindow(h,SW_HIDE);if(hMonitorCheck)SendMessageW(hMonitorCheck,BM_SETCHECK,BST_UNCHECKED,0);return 0;}
+ if(m==WM_DESTROY){KillTimer(h,1);return 0;}
+ return DefWindowProcW(h,m,w,l);
+}
+bool ShowMonitorWindow(){
+ static bool registered=false;
+ if(!registered){WNDCLASSW wc{};wc.lpfnWndProc=MonitorProc;wc.hInstance=GetModuleHandleW(nullptr);wc.hCursor=LoadCursor(nullptr,IDC_ARROW);wc.hbrBackground=(HBRUSH)(COLOR_WINDOW+1);wc.lpszClassName=L"MemoryLabPacketMonitor";if(!RegisterClassW(&wc)&&GetLastError()!=ERROR_CLASS_ALREADY_EXISTS)return false;registered=true;}
+ if(!hMonitorWindow)hMonitorWindow=CreateWindowExW(WS_EX_TOOLWINDOW,L"MemoryLabPacketMonitor",L"MemoryLab - Send API 封包監控",WS_OVERLAPPEDWINDOW|WS_VISIBLE,CW_USEDEFAULT,CW_USEDEFAULT,820,620,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+ else ShowWindow(hMonitorWindow,SW_SHOW);
+ return hMonitorWindow!=nullptr;
+}
+void ToggleMonitor(){
+ bool enabled=SendMessageW(hMonitorCheck,BM_GETCHECK,0,0)==BST_CHECKED;
+ if(enabled){if(!InjectMonitor()){SendMessageW(hMonitorCheck,BM_SETCHECK,BST_UNCHECKED,0);return;}if(!ShowMonitorWindow()){Status(L"監控視窗建立失敗");return;}Status(L"Send IAT 監控已啟動；目前支援 send / sendto。");}
+ else {if(gCapture)InterlockedExchange(&gCapture->Enabled,0);if(hMonitorWindow)ShowWindow(hMonitorWindow,SW_HIDE);Status(L"封包監控已暫停；Hook 保留至目標程序結束。");}
+}
+
 HWND Label(HWND p,const wchar_t*s,int x,int y,int w){return CreateWindowW(L"STATIC",s,WS_CHILD|WS_VISIBLE,x,y,w,24,p,nullptr,nullptr,nullptr);}
 HWND Button(HWND p,const wchar_t*s,int id,int x,int y,int w){return CreateWindowW(L"BUTTON",s,WS_CHILD|WS_VISIBLE,x,y,w,27,p,(HMENU)(INT_PTR)id,nullptr,nullptr);}
 LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
@@ -324,7 +417,7 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   const wchar_t*fs[]={L"精確數值",L"已變更",L"未變更",L"增加",L"減少"};for(auto s:fs)SendMessageW(hFilter,CB_ADDSTRING,0,(LPARAM)s);SendMessageW(hFilter,CB_SETCURSEL,0,0);
   Button(h,L"再次掃描",C_NEXT,210,83,90);Label(h,L"寫入",316,88,38);hWrite=CreateWindowW(L"EDIT",L"999",WS_CHILD|WS_VISIBLE|WS_BORDER,354,84,75,25,h,(HMENU)C_WRITEVAL,nullptr,nullptr);
   Button(h,L"寫入選取",C_WRITE,438,83,90);Button(h,L"隔離 Guest 測試",C_NPTVALUE,536,83,110);Button(h,L"NPT映射頁",C_NPTMAP,675,10,110);Button(h,L"解除 NPT 映射",C_NPTUNMAP,675,83,110);
-  Label(h,L"指定地址",12,124,48);hAddress=CreateWindowW(L"EDIT",L"0x",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,64,120,210,25,h,(HMENU)C_ADDRESS,nullptr,nullptr);Button(h,L"查詢地址",C_ADDRSEARCH,284,119,90);
+  Label(h,L"指定地址",12,124,48);hAddress=CreateWindowW(L"EDIT",L"0x",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,64,120,210,25,h,(HMENU)C_ADDRESS,nullptr,nullptr);Button(h,L"查詢地址",C_ADDRSEARCH,284,119,90);hMonitorCheck=CreateWindowW(L"BUTTON",L"監控封包",WS_CHILD|WS_VISIBLE|BS_AUTOCHECKBOX,400,120,110,25,h,(HMENU)C_MONITOR,nullptr,nullptr);
   hList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,12,154,760,373,h,(HMENU)C_LIST,nullptr,nullptr);
   ListView_SetExtendedListViewStyle(hList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
   LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;c.pszText=(LPWSTR)L"Address";c.cx=240;ListView_InsertColumn(hList,0,&c);c.pszText=(LPWSTR)L"Value";c.cx=180;ListView_InsertColumn(hList,1,&c);
@@ -339,8 +432,8 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   if(hStatus)MoveWindow(hStatus,12,statusTop,(std::max)(200,width-24),(std::max)(55,height-statusTop-12),TRUE);
   return 0;
  }
- if(m==WM_COMMAND){switch(LOWORD(w)){case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_NPTTEST:RunNptTest();return 0;case C_NPTVALUE:RunNptProcessValueTest();return 0;case C_NPTMAP:MapSelectedPageToNpt();return 0;case C_NPTUNMAP:UnmapSelectedPageFromNpt();return 0;case C_ADDRSEARCH:SearchAddress();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
- if(m==WM_DESTROY){ReleaseNptResources();if(hTarget)CloseHandle(hTarget);hTarget=nullptr;targetPid=0;PostQuitMessage(0);return 0;}return DefWindowProcW(h,m,w,l);
+ if(m==WM_COMMAND){switch(LOWORD(w)){case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_NPTTEST:RunNptTest();return 0;case C_NPTVALUE:RunNptProcessValueTest();return 0;case C_NPTMAP:MapSelectedPageToNpt();return 0;case C_NPTUNMAP:UnmapSelectedPageFromNpt();return 0;case C_ADDRSEARCH:SearchAddress();return 0;case C_MONITOR:ToggleMonitor();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
+ if(m==WM_DESTROY){ReleaseNptResources();CloseCapture();if(hMonitorWindow)DestroyWindow(hMonitorWindow);if(hTarget)CloseHandle(hTarget);hTarget=nullptr;targetPid=0;PostQuitMessage(0);return 0;}return DefWindowProcW(h,m,w,l);
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
  INITCOMMONCONTROLSEX x{sizeof(x),ICC_LISTVIEW_CLASSES};InitCommonControlsEx(&x);
