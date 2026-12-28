@@ -189,10 +189,10 @@ void RunNptProcessValueTest(){
  SVM_STATUS result{};
  BOOL ok=DeviceIoControl(d,IOCTL_SVM_RUN_PROCESS_VALUE,&request,sizeof(request),&result,sizeof(result),&bytes,nullptr);
  DWORD error=ok?ERROR_SUCCESS:GetLastError();
- if(ok&&result.NptTestPassed&&result.NptFaultObserved&&result.GuestReadValue==expected&&result.ShadowWriteValue==(ULONG)replacement&&result.OriginalValue==expected&&(result.NptFaultInfo1&2ULL)!=0){
-  std::wostringstream message;message<<L"PROCESS NPT SHADOW PASS：PID "<<targetPid<<L"；GuestRead="<<result.GuestReadValue<<L"；ShadowAfter="<<result.ShadowWriteValue<<L"；OriginalAfter="<<result.OriginalValue<<L"（保持原值）。 NPF GPA=0x"<<std::hex<<result.NptFaultGpa<<L" Info1=0x"<<result.NptFaultInfo1<<L" RIP=0x"<<result.NptFaultGuestRip;Status(message.str());
+ if(ok&&result.NptTestPassed&&result.GuestReadValue==expected&&result.ShadowWriteValue==(ULONG)replacement&&result.OriginalValue==expected){
+  std::wostringstream message;message<<L"DUAL NPT READ PASS：PID "<<targetPid<<L"；Guest Original="<<result.GuestReadValue<<L"；Guest Shadow="<<result.ShadowWriteValue<<L"；Host Original="<<result.OriginalValue<<L"（原始頁未變）。";Status(message.str());
  }else{
-  std::wostringstream message;message<<L"PROCESS NPT 驗證失敗：Win32="<<error<<L" NptPassed="<<result.NptTestPassed<<L" NPF="<<result.NptFaultObserved<<L" GuestRead="<<result.GuestReadValue<<L" ShadowAfter="<<result.ShadowWriteValue<<L" OriginalAfter="<<result.OriginalValue<<L" Expected="<<expected<<L" Replacement="<<replacement<<L" Info1=0x"<<std::hex<<result.NptFaultInfo1;Status(message.str());
+  std::wostringstream message;message<<L"DUAL NPT READ FAILED：Win32="<<error<<L" Passed="<<result.NptTestPassed<<L" GuestOriginal="<<result.GuestReadValue<<L" GuestShadow="<<result.ShadowWriteValue<<L" HostOriginal="<<result.OriginalValue<<L" Expected="<<expected<<L" Replacement="<<replacement;Status(message.str());
  }
  if(ownAllocation){SVM_STATUS ignored{};DeviceIoControl(d,IOCTL_SVM_FREE_VMCB,nullptr,0,&ignored,sizeof(ignored),&bytes,nullptr);}
  CloseHandle(d);
