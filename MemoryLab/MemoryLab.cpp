@@ -410,7 +410,9 @@ LRESULT CALLBACK MonitorProc(HWND h,UINT m,WPARAM w,LPARAM l){
   Label(h,L"最大包長",274,8,58);hMonitorMax=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_NUMBER,334,5,55,24,h,(HMENU)12,nullptr,nullptr);
   Label(h,L"Hex",400,8,28);hMonitorHex=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,430,5,130,24,h,(HMENU)13,nullptr,nullptr);
   Label(h,L"ASCII",570,8,38);hMonitorAscii=CreateWindowW(L"EDIT",L"",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,610,5,160,24,h,(HMENU)14,nullptr,nullptr);
-  hMonitorClear=CreateWindowW(L"BUTTON",L"清除紀錄",WS_CHILD|WS_VISIBLE,8,36,82,25,h,(HMENU)15,nullptr,nullptr);\n  hMonitorToggle=CreateWindowW(L"BUTTON",L"暫停擷取",WS_CHILD|WS_VISIBLE,98,36,90,25,h,(HMENU)16,nullptr,nullptr);\n  hMonitorList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,8,68,760,220,h,nullptr,nullptr,nullptr);
+  hMonitorClear=CreateWindowW(L"BUTTON",L"清除紀錄",WS_CHILD|WS_VISIBLE,8,36,82,25,h,(HMENU)15,nullptr,nullptr);
+  hMonitorToggle=CreateWindowW(L"BUTTON",L"暫停擷取",WS_CHILD|WS_VISIBLE,98,36,90,25,h,(HMENU)16,nullptr,nullptr);
+  hMonitorList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,8,68,760,220,h,nullptr,nullptr,nullptr);
   ListView_SetExtendedListViewStyle(hMonitorList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
   const wchar_t* names[]={L"Tick (ms)",L"API",L"Socket",L"Buffer",L"Length",L"Return"};
   int widths[]={110,90,130,130,80,80};LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;
