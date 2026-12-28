@@ -316,10 +316,10 @@ void WriteHit(){
 }
 
 HWND Label(HWND p,const wchar_t*s,int x,int y,int w);
-std::wstring MonitorDllPath(){
+std::wstring MonitorFilePath(const wchar_t* name){
  wchar_t path[MAX_PATH]{};DWORD n=GetModuleFileNameW(nullptr,path,MAX_PATH);if(!n||n>=MAX_PATH)return L"";
  std::wstring p(path);auto slash=p.find_last_of(L"\\/");if(slash==std::wstring::npos)return L"";
- return p.substr(0,slash+1)+L"MemoryLabHook.dll";
+ return p.substr(0,slash+1)+name;
 }
 void CloseCapture(){
  if(gCapture){InterlockedExchange(&gCapture->Enabled,0);UnmapViewOfFile(gCapture);gCapture=nullptr;}
@@ -334,22 +334,50 @@ bool InjectMonitor(){
   if(!hCaptureMapping){Status(L"建立監控共享記憶體失敗，Win32="+std::to_wstring(GetLastError()));return false;}
   gCapture=static_cast<MLCAP_SHARED*>(MapViewOfFile(hCaptureMapping,FILE_MAP_ALL_ACCESS,0,0,sizeof(MLCAP_SHARED)));
   if(!gCapture){Status(L"映射監控共享記憶體失敗，Win32="+std::to_wstring(GetLastError()));CloseHandle(hCaptureMapping);hCaptureMapping=nullptr;return false;}
-  ZeroMemory(gCapture,sizeof(*gCapture));gCapture->Magic=MLCAP_MAGIC;gCapture->Version=1;gCapture->Enabled=1;
-  std::wstring dll=MonitorDllPath();
-  if(dll.empty()||GetFileAttributesW(dll.c_str())==INVALID_FILE_ATTRIBUTES){Status(L"找不到 MemoryLabHook.dll："+dll);CloseCapture();return false;}
-  HANDLE process=OpenProcess(PROCESS_CREATE_THREAD|PROCESS_QUERY_INFORMATION|PROCESS_VM_OPERATION|PROCESS_VM_WRITE,FALSE,targetPid);
-  if(!process){Status(L"無法開啟目標程序進行監控載入，Win32="+std::to_wstring(GetLastError()));CloseCapture();return false;}
-  BOOL targetWow64=FALSE;
-  if(IsWow64Process(process,&targetWow64)&&targetWow64){CloseHandle(process);Status(L"第一版 IAT 監控只支援 x64 目標程序");CloseCapture();return false;}
-  SIZE_T bytes=(dll.size()+1)*sizeof(wchar_t);void* remote=VirtualAllocEx(process,nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
-  if(!remote){Status(L"配置監控載入路徑失敗，Win32="+std::to_wstring(GetLastError()));CloseHandle(process);CloseCapture();return false;}
-  BOOL wrote=WriteProcessMemory(process,remote,dll.c_str(),bytes,nullptr);
-  HMODULE kernel=GetModuleHandleW(L"kernel32.dll");auto load=reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(kernel,"LoadLibraryW"));
-  HANDLE thread=wrote?CreateRemoteThread(process,nullptr,0,load,remote,0,nullptr):nullptr;
+  ZeroMemory(gCapture,sizeof(*gCapture));gCapture->Magic=MLCAP_MAGIC;gCapture->Version=MLCAP_VERSION;gCapture->Enabled=1;
+  HANDLE query=OpenProcess(PROCESS_QUERY_INFORMATION|PROCESS_VM_READ,FALSE,targetPid);
+  if(!query){Status(L"無法查詢目標程序架構，Win32="+std::to_wstring(GetLastError()));CloseCapture();return false;}
+  BOOL wow64=FALSE;
+  if(!IsWow64Process(query,&wow64)){DWORD e=GetLastError();CloseHandle(query);Status(L"辨識目標程序架構失敗，Win32="+std::to_wstring(e));CloseCapture();return false;}
+  CloseHandle(query);
+  std::wstring dll=MonitorFilePath(wow64?L"MemoryLabHook32.dll":L"MemoryLabHook.dll");
+  if(dll.empty()||GetFileAttributesW(dll.c_str())==INVALID_FILE_ATTRIBUTES){Status(L"找不到對應架構 Hook DLL："+dll);CloseCapture();return false;}
   bool loaded=false;
-  if(thread){DWORD wait=WaitForSingleObject(thread,INFINITE);DWORD code=0;if(wait==WAIT_OBJECT_0&&GetExitCodeThread(thread,&code)&&code!=0)loaded=true;CloseHandle(thread);}
-  DWORD error=GetLastError();VirtualFreeEx(process,remote,0,MEM_RELEASE);CloseHandle(process);
-  if(!loaded){Status(L"IAT 監控 DLL 載入失敗，Win32="+std::to_wstring(error));CloseCapture();return false;}
+  if(wow64){
+   std::wstring helper=MonitorFilePath(L"MemoryLabInjector32.exe");
+   if(GetFileAttributesW(helper.c_str())==INVALID_FILE_ATTRIBUTES){Status(L"找不到 32 位元載入助手："+helper);CloseCapture();return false;}
+   std::wstring cmd=L"\""+helper+L"\" "+std::to_wstring(targetPid)+L" \""+dll+L"\"";
+   STARTUPINFOW si{};si.cb=sizeof(si);PROCESS_INFORMATION pi{};
+   std::vector<wchar_t> mutableCmd(cmd.begin(),cmd.end());mutableCmd.push_back(L'\0');
+   if(!CreateProcessW(helper.c_str(),mutableCmd.data(),nullptr,nullptr,FALSE,CREATE_NO_WINDOW,nullptr,nullptr,&si,&pi)){
+    DWORD e=GetLastError();Status(L"啟動 x86 載入助手失敗，Win32="+std::to_wstring(e));CloseCapture();return false;
+   }
+   DWORD wait=WaitForSingleObject(pi.hProcess,20000),code=0;
+   if(wait==WAIT_TIMEOUT){
+    TerminateProcess(pi.hProcess,ERROR_TIMEOUT);
+    WaitForSingleObject(pi.hProcess,5000);
+    Status(L"x86 載入助手逾時，已停止助手程序。");
+   }else if(wait==WAIT_OBJECT_0&&GetExitCodeProcess(pi.hProcess,&code)){
+    if(code==0)loaded=true;
+    else Status(L"x86 載入助手失敗，ExitCode="+std::to_wstring(code));
+   }else{
+    Status(L"等待 x86 載入助手失敗，Win32="+std::to_wstring(GetLastError()));
+   }
+   CloseHandle(pi.hThread);CloseHandle(pi.hProcess);
+  }else{
+   HANDLE target=OpenProcess(PROCESS_CREATE_THREAD|PROCESS_QUERY_INFORMATION|PROCESS_VM_OPERATION|PROCESS_VM_WRITE,FALSE,targetPid);
+   if(!target){Status(L"無法開啟 x64 目標程序，Win32="+std::to_wstring(GetLastError()));CloseCapture();return false;}
+   SIZE_T bytes=(dll.size()+1)*sizeof(wchar_t);void* remote=VirtualAllocEx(target,nullptr,bytes,MEM_COMMIT|MEM_RESERVE,PAGE_READWRITE);
+   if(remote){
+    BOOL wrote=WriteProcessMemory(target,remote,dll.c_str(),bytes,nullptr);
+    HMODULE kernel=GetModuleHandleW(L"kernel32.dll");auto load=reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(kernel,"LoadLibraryW"));
+    HANDLE thread=wrote&&load?CreateRemoteThread(target,nullptr,0,load,remote,0,nullptr):nullptr;
+    if(thread){DWORD wait=WaitForSingleObject(thread,15000),code=0;if(wait==WAIT_OBJECT_0&&GetExitCodeThread(thread,&code)&&code)loaded=true;CloseHandle(thread);}
+    VirtualFreeEx(target,remote,0,MEM_RELEASE);
+   }
+   CloseHandle(target);
+  }
+  if(!loaded){Status(L"對應架構 IAT Hook 載入失敗；請確認本機測試程序可正常載入 DLL。");CloseCapture();return false;}
  }else InterlockedExchange(&gCapture->Enabled,1);
  return true;
 }
@@ -384,7 +412,7 @@ bool MonitorPassesFilter(const MLCAP_EVENT& e){
  return true;
 }
 void PollMonitor(){
- if(!gCapture||gCapture->Magic!=MLCAP_MAGIC)return;
+ if(!gCapture||gCapture->Magic!=MLCAP_MAGIC||gCapture->Version!=MLCAP_VERSION)return;
  LONG end=InterlockedCompareExchange(&gCapture->WriteIndex,0,0);
  if(end-gMonitorRead>MLCAP_SLOTS)gMonitorRead=end-MLCAP_SLOTS;
  while(gMonitorRead<end){

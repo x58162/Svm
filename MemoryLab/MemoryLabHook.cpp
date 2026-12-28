@@ -4,6 +4,7 @@
 #include <Winsock2.h>
 #include <Ws2tcpip.h>
 #include <cstdint>
+#include <cstddef>
 #include <climits>
 #include <cstring>
 #include <stdio.h>
@@ -13,18 +14,23 @@ namespace {
 constexpr LONG kSlots = 256;
 constexpr DWORD kPayload = 512;
 constexpr DWORD kMagic = 0x4D4C4341; // MLCA
+constexpr DWORD kVersion = 3;
 enum Api : DWORD { ApiSend = 1, ApiSendTo = 2, ApiWSASend = 3, ApiWSASendTo = 4 };
 
+#pragma pack(push, 1)
 struct Event {
     volatile LONG Ready;
+    DWORD Reserved0;
     ULONGLONG Tick;
     DWORD ApiId;
-    ULONG_PTR SocketValue;
-    ULONG_PTR BufferAddress;
+    DWORD Reserved1;
+    ULONGLONG SocketValue;
+    ULONGLONG BufferAddress;
     DWORD Requested;
     LONG Result;
     DWORD Captured;
     BYTE Data[kPayload];
+    DWORD ReservedTail;
 };
 struct Shared {
     DWORD Magic;
@@ -33,6 +39,10 @@ struct Shared {
     volatile LONG WriteIndex;
     Event Events[kSlots];
 };
+#pragma pack(pop)
+static_assert(sizeof(Event) == 568, "capture event ABI mismatch");
+static_assert(offsetof(Shared, Events) == 16, "capture shared ABI mismatch");
+static_assert(sizeof(Shared) == 145424, "capture shared ABI size mismatch");
 Shared* gShared = nullptr;
 decltype(&::send) gSend = nullptr;
 decltype(&::sendto) gSendTo = nullptr;
@@ -40,7 +50,7 @@ decltype(&::sendto) gSendTo = nullptr;
     decltype(&::WSASendTo) gWSASendTo = nullptr;
 HANDLE gStop = nullptr;
 
-void Record(DWORD api, SOCKET s, const char* data, int len, int result, int captureOverride = -1, ULONG_PTR bufferAddressOverride = 0) {
+void Record(DWORD api, SOCKET s, const char* data, int len, int result, int captureOverride = -1, ULONGLONG bufferAddressOverride = 0) {
     Shared* p = gShared;
     if (!p || p->Magic != kMagic || !p->Enabled || !data || len <= 0) return;
     LONG slot = InterlockedIncrement(&p->WriteIndex) - 1;
@@ -48,8 +58,8 @@ void Record(DWORD api, SOCKET s, const char* data, int len, int result, int capt
     InterlockedExchange(&e.Ready, 0);
     e.Tick = GetTickCount64();
     e.ApiId = api;
-    e.SocketValue = (ULONG_PTR)s;
-    e.BufferAddress = bufferAddressOverride ? bufferAddressOverride : (ULONG_PTR)data;
+    e.SocketValue = (ULONGLONG)(ULONG_PTR)s;
+    e.BufferAddress = bufferAddressOverride ? bufferAddressOverride : (ULONGLONG)(ULONG_PTR)data;
     e.Requested = (DWORD)len;
     e.Result = result;
     int actual = captureOverride >= 0 ? captureOverride : ((result > 0) ? ((result < len) ? result : len) : 0);
@@ -85,7 +95,7 @@ int WSAAPI HookWSASend(SOCKET s, LPWSABUF bufs, DWORD count, LPDWORD sent, DWORD
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { copied = 0; }
     int r = gWSASend ? gWSASend(s, bufs, count, sent, flags, ov, cb) : SOCKET_ERROR;
-    Record(ApiWSASend, s, snapshot, (int)((total > INT_MAX) ? INT_MAX : total), r, (int)copied, (bufs && count) ? (ULONG_PTR)bufs[0].buf : 0);
+    Record(ApiWSASend, s, snapshot, (int)((total > INT_MAX) ? INT_MAX : total), r, (int)copied, (bufs && count) ? (ULONGLONG)(ULONG_PTR)bufs[0].buf : 0);
     return r;
 }
 int WSAAPI HookWSASendTo(SOCKET s, LPWSABUF bufs, DWORD count, LPDWORD sent, DWORD flags, const sockaddr* to, int tolen, LPWSAOVERLAPPED ov, LPWSAOVERLAPPED_COMPLETION_ROUTINE cb) {
@@ -164,6 +174,9 @@ DWORD WINAPI Worker(void*) {
     if (!map) return 0;
     gShared = static_cast<Shared*>(MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)));
     if (!gShared) { CloseHandle(map); return 0; }
+    if (gShared->Magic != kMagic || gShared->Version != kVersion) {
+        UnmapViewOfFile(gShared); gShared = nullptr; CloseHandle(map); return 0;
+    }
     auto stop = gStop;
     while (WaitForSingleObject(stop, 500) == WAIT_TIMEOUT) {
         HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
