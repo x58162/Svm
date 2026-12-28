@@ -680,7 +680,10 @@ SvmVmrunPreflight(
 #else
     if ((Context->Vmcb->Control.NestedControl & 1ULL) != 0 ||
         Context->Vmcb->Control.NestedCr3 != 0)
+    {
+        DbgPrint("[SVM][PREFLIGHT][FAIL] SVM-only mode has unexpected nested paging state; VMRUN refused\n");
         return STATUS_DATA_ERROR;
+    }
 #endif
 
     const SVM_VMCB_CONTROL_AREA* control = &Context->Vmcb->Control;
@@ -702,11 +705,22 @@ SvmVmrunPreflight(
         control->InterceptExceptions != SVM_VMCB_INTERCEPT_ALL_EXCEPTIONS ||
         (control->InterceptMisc1 & requiredMisc1) != requiredMisc1 ||
         (control->InterceptMisc2 & requiredMisc2) != requiredMisc2)
+    {
+        DbgPrint("[SVM][PREFLIGHT][FAIL] VMCB control/intercept configuration mismatch; NestedControl=0x%llX NestedCr3=0x%llX ASID=%u TlbControl=%u CleanBits=0x%X Exceptions=0x%X Misc1=0x%X Misc2=0x%X; VMRUN refused\n",
+            (unsigned long long)control->NestedControl,
+            (unsigned long long)control->NestedCr3,
+            control->GuestAsid, control->TlbControl, control->VmcbCleanBits,
+            control->InterceptExceptions, control->InterceptMisc1,
+            control->InterceptMisc2);
         return STATUS_DATA_ERROR;
+    }
 
     status = ValidatePreparedGuestState(Context);
     if (!NT_SUCCESS(status))
+    {
+        DbgPrint("[SVM][PREFLIGHT][FAIL] Guest-state validation status=0x%08X; VMRUN refused\n", status);
         return status;
+    }
 
 #if !SVM_SVM_ONLY_MODE
     // Verify every GPA used by the Guest's CR3 walk, instruction fetch,
@@ -743,13 +757,21 @@ SvmVmrunPreflight(
             Context->GuestMemory.IdtHostPa,
             SVM_NPT_PRESENT | SVM_NPT_USER | SVM_NPT_NO_EXECUTE);
     if (!NT_SUCCESS(status))
+    {
+        DbgPrint("[SVM][PREFLIGHT][FAIL] NPT Guest paging/table/code/stack/IDT mapping validation status=0x%08X; VMRUN refused\n", status);
         return status;
+    }
 
 #else
     // In phase 1, the Guest CR3 and all paging-structure/PTE addresses are
     // real host physical addresses. No second-stage translation is required.
     if ((ULONG64)Context->GuestMemory.Pml4HostPa.QuadPart != Context->Vmcb->StateSave.Cr3)
+    {
+        DbgPrint("[SVM][PREFLIGHT][FAIL] Guest CR3 mismatch Pml4HostPa=0x%llX VmcbCr3=0x%llX; VMRUN refused\n",
+            (unsigned long long)Context->GuestMemory.Pml4HostPa.QuadPart,
+            (unsigned long long)Context->Vmcb->StateSave.Cr3);
         return STATUS_DATA_ERROR;
+    }
 #endif
 
     // Revalidate the exact staged instruction stream before entry. The
