@@ -15,6 +15,7 @@ constexpr DWORD kPayload = 512;
 constexpr DWORD kMagic = 0x4D4C4341; // MLCA
 enum Api : DWORD { ApiSend = 1, ApiSendTo = 2, ApiWSASend = 3, ApiWSASendTo = 4 };
 
+ #pragma pack(push, 8)
 struct Event {
     volatile LONG Ready;
     ULONGLONG Tick;
@@ -33,6 +34,7 @@ struct Shared {
     volatile LONG WriteIndex;
     Event Events[kSlots];
 };
+#pragma pack(pop)
 Shared* gShared = nullptr;
 decltype(&::send) gSend = nullptr;
 decltype(&::sendto) gSendTo = nullptr;
