@@ -143,6 +143,25 @@ static VOID ReleaseTargetProcessRange(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
 {
     if (Context == nullptr)
         return;
+
+    // Remove Guest PTE and NPT leaf entries before releasing any shadow HPA.
+    // If an unmap fails, retain the MDL and all shadow pages so no live
+    // translation can reference freed memory. A later cleanup can retry.
+    for (ULONG page = 0; page < Context->TargetRangeMappedPageCount; ++page)
+    {
+        const ULONG64 guestVa = Context->TargetRangeBaseVa +
+            ((ULONG64)page * SVM_GUEST_PAGE_SIZE);
+        NTSTATUS unmapStatus = SvmGuestMemoryUnmapPage(
+            &Context->GuestMemory, &Context->Npt, guestVa);
+        if (!NT_SUCCESS(unmapStatus) && unmapStatus != STATUS_NOT_FOUND)
+        {
+            SVM_EVENT("[SVM][NPT][UNMAP][FAIL] page=%lu/%lu GVA=0x%llX status=0x%08X; backing retained\\n",
+                page + 1, Context->TargetRangeMappedPageCount,
+                (unsigned long long)guestVa, unmapStatus);
+            return;
+        }
+    }
+
     if (Context->TargetRangeMdl != nullptr)
     {
         MmUnlockPages(Context->TargetRangeMdl);
@@ -173,9 +192,9 @@ static VOID FreeProcessorContexts()
     {
         PSVM_PROCESSOR_CONTEXT context = &g_ProcessorContexts[i];
         ReleaseTargetProcessPage(context);
+        ReleaseTargetProcessRange(context);
         SvmGuestMemoryFree(&context->GuestMemory);
         SvmNptFree(&context->Npt);
-        ReleaseTargetProcessRange(context);
         if (context->HostStateVmcb != nullptr)
         {
             SvmVmcbFree(context->HostStateVmcb);
@@ -3055,6 +3074,7 @@ static NTSTATUS DispatchDeviceControl(
         controlCode != IOCTL_SVM_RUN_VMRUN &&
         controlCode != IOCTL_SVM_RUN_PROCESS_VALUE &&
         controlCode != IOCTL_SVM_MAP_PROCESS_RANGE &&
+        controlCode != IOCTL_SVM_UNMAP_PROCESS_RANGE &&
         controlCode != IOCTL_SVM_RUN_PROCESS_RANGE_TEST)
     {
         status = STATUS_INVALID_DEVICE_REQUEST;
@@ -3065,7 +3085,8 @@ static NTSTATUS DispatchDeviceControl(
         Irp->AssociatedIrp.SystemBuffer == nullptr ||
         (controlCode == IOCTL_SVM_RUN_PROCESS_VALUE &&
          inputLength < sizeof(SVM_PROCESS_VALUE_REQUEST)) ||
-        (controlCode == IOCTL_SVM_MAP_PROCESS_RANGE &&
+        ((controlCode == IOCTL_SVM_MAP_PROCESS_RANGE ||
+          controlCode == IOCTL_SVM_UNMAP_PROCESS_RANGE) &&
          inputLength < sizeof(SVM_PROCESS_RANGE_REQUEST)))
     {
         status = STATUS_BUFFER_TOO_SMALL;
@@ -3080,7 +3101,8 @@ static NTSTATUS DispatchDeviceControl(
 
     if (controlCode == IOCTL_SVM_RUN_PROCESS_VALUE)
         RtlCopyMemory(&processRequest, Irp->AssociatedIrp.SystemBuffer, sizeof(processRequest));
-    else if (controlCode == IOCTL_SVM_MAP_PROCESS_RANGE)
+    else if (controlCode == IOCTL_SVM_MAP_PROCESS_RANGE ||
+        controlCode == IOCTL_SVM_UNMAP_PROCESS_RANGE)
         RtlCopyMemory(&processRangeRequest, Irp->AssociatedIrp.SystemBuffer, sizeof(processRangeRequest));
 
     status = KeWaitForSingleObject(
@@ -3156,6 +3178,35 @@ static NTSTATUS DispatchDeviceControl(
                 status, processRangeRequest.ProcessId,
                 (unsigned long long)processRangeRequest.Address,
                 processRangeRequest.Length);
+        }
+    }
+    else if (controlCode == IOCTL_SVM_UNMAP_PROCESS_RANGE)
+    {
+        if (g_ProcessorContextCount == 0 || SVM_SVM_ONLY_MODE)
+            status = STATUS_DEVICE_NOT_READY;
+        else
+        {
+            PSVM_PROCESSOR_CONTEXT rangeContext = &g_ProcessorContexts[0];
+            const ULONG64 requestPage = processRangeRequest.Address &
+                ~(SVM_GUEST_PAGE_SIZE - 1);
+            if (processRangeRequest.ProcessId == 0 ||
+                rangeContext->TargetRangeMdl == nullptr ||
+                rangeContext->TargetProcessId != processRangeRequest.ProcessId ||
+                requestPage < rangeContext->TargetRangeBaseVa ||
+                requestPage >= rangeContext->TargetRangeBaseVa +
+                    ((ULONG64)rangeContext->TargetRangePageCount * SVM_GUEST_PAGE_SIZE))
+            {
+                status = STATUS_NOT_FOUND;
+            }
+            else
+            {
+                ReleaseTargetProcessRange(rangeContext);
+                status = (rangeContext->TargetRangeMdl == nullptr)
+                    ? STATUS_SUCCESS : STATUS_DEVICE_BUSY;
+                SVM_EVENT("[SVM][NPT][UNMAP] PID=%lu VA=0x%llX status=0x%08X\\n",
+                    processRangeRequest.ProcessId,
+                    (unsigned long long)processRangeRequest.Address, status);
+            }
         }
     }
     else if (controlCode == IOCTL_SVM_RUN_PROCESS_RANGE_TEST)
