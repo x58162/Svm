@@ -40,7 +40,7 @@ decltype(&::sendto) gSendTo = nullptr;
     decltype(&::WSASendTo) gWSASendTo = nullptr;
 HANDLE gStop = nullptr;
 
-void Record(DWORD api, SOCKET s, const char* data, int len, int result, int captureOverride = -1) {
+void Record(DWORD api, SOCKET s, const char* data, int len, int result, int captureOverride = -1, ULONG_PTR bufferAddressOverride = 0) {
     Shared* p = gShared;
     if (!p || p->Magic != kMagic || !p->Enabled || !data || len <= 0) return;
     LONG slot = InterlockedIncrement(&p->WriteIndex) - 1;
@@ -49,7 +49,7 @@ void Record(DWORD api, SOCKET s, const char* data, int len, int result, int capt
     e.Tick = GetTickCount64();
     e.ApiId = api;
     e.SocketValue = (ULONG_PTR)s;
-    e.BufferAddress = (ULONG_PTR)data;
+    e.BufferAddress = bufferAddressOverride ? bufferAddressOverride : (ULONG_PTR)data;
     e.Requested = (DWORD)len;
     e.Result = result;
     int actual = captureOverride >= 0 ? captureOverride : ((result > 0) ? ((result < len) ? result : len) : 0);
@@ -85,7 +85,7 @@ int WSAAPI HookWSASend(SOCKET s, LPWSABUF bufs, DWORD count, LPDWORD sent, DWORD
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { copied = 0; }
     int r = gWSASend ? gWSASend(s, bufs, count, sent, flags, ov, cb) : SOCKET_ERROR;
-    Record(ApiWSASend, s, snapshot, (int)((total > INT_MAX) ? INT_MAX : total), r, (int)copied);
+    Record(ApiWSASend, s, snapshot, (int)((total > INT_MAX) ? INT_MAX : total), r, (int)copied, (bufs && count) ? (ULONG_PTR)bufs[0].buf : 0);
     return r;
 }
 int WSAAPI HookWSASendTo(SOCKET s, LPWSABUF bufs, DWORD count, LPDWORD sent, DWORD flags, const sockaddr* to, int tolen, LPWSAOVERLAPPED ov, LPWSAOVERLAPPED_COMPLETION_ROUTINE cb) {
@@ -102,7 +102,7 @@ int WSAAPI HookWSASendTo(SOCKET s, LPWSABUF bufs, DWORD count, LPDWORD sent, DWO
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) { copied = 0; }
     int r = gWSASendTo ? gWSASendTo(s, bufs, count, sent, flags, to, tolen, ov, cb) : SOCKET_ERROR;
-    Record(ApiWSASendTo, s, snapshot, (int)((total > INT_MAX) ? INT_MAX : total), r, (int)copied);
+    Record(ApiWSASendTo, s, snapshot, (int)((total > INT_MAX) ? INT_MAX : total), r, (int)copied, (bufs && count) ? (ULONG_PTR)bufs[0].buf : 0);
     return r;
 }
 
