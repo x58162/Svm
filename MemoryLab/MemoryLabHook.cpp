@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <climits>
 #include <cstring>
-
+#include <stdio.h>
 #pragma comment(lib, "Ws2_32.lib")
 
 namespace {
