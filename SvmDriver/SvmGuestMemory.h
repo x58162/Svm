@@ -108,6 +108,13 @@ SvmGuestMemoryMapPage(
     );
 
 NTSTATUS
+SvmGuestMemoryUnmapPage(
+    _Inout_ PSVM_GUEST_MEMORY_CONTEXT Context,
+    _Inout_ PSVM_NPT_CONTEXT Npt,
+    _In_ ULONG64 GuestVirtualAddress
+    );
+
+NTSTATUS
 SvmGuestMemoryVerifyPageMapping(
     _In_ const SVM_GUEST_MEMORY_CONTEXT* Context,
     _In_ const SVM_NPT_CONTEXT* Npt,
