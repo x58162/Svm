@@ -177,6 +177,7 @@ static VOID ReleaseTargetProcessRange(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
     }
     Context->TargetRangeSystemVa = nullptr;
     Context->TargetRangeBaseVa = 0;
+    Context->TargetProcessId = 0;
     Context->TargetRangePageCount = 0;
     Context->TargetRangeMappedPageCount = 0;
     Context->RangeTestEnabled = FALSE;
@@ -1848,6 +1849,7 @@ static NTSTATUS PrepareProcessRangeSnapshot(
     Context->TargetRangeMdl = mdl;
     Context->TargetRangeSystemVa = systemVa;
     Context->TargetRangeBaseVa = baseVa;
+    Context->TargetProcessId = Request->ProcessId;
     Context->TargetRangePageCount = pageCount;
 
     // Verify pinned MDL PFNs against the physical pages backing the system VA.
