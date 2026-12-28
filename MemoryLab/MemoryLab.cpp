@@ -347,7 +347,7 @@ bool InjectMonitor(){
   HMODULE kernel=GetModuleHandleW(L"kernel32.dll");auto load=reinterpret_cast<LPTHREAD_START_ROUTINE>(GetProcAddress(kernel,"LoadLibraryW"));
   HANDLE thread=wrote?CreateRemoteThread(process,nullptr,0,load,remote,0,nullptr):nullptr;
   bool loaded=false;
-  if(thread){WaitForSingleObject(thread,10000);DWORD code=0;if(GetExitCodeThread(thread,&code)&&code!=0)loaded=true;CloseHandle(thread);}
+  if(thread){DWORD wait=WaitForSingleObject(thread,INFINITE);DWORD code=0;if(wait==WAIT_OBJECT_0&&GetExitCodeThread(thread,&code)&&code!=0)loaded=true;CloseHandle(thread);}
   DWORD error=GetLastError();VirtualFreeEx(process,remote,0,MEM_RELEASE);CloseHandle(process);
   if(!loaded){Status(L"IAT 監控 DLL 載入失敗，Win32="+std::to_wstring(error));CloseCapture();return false;}
  }else InterlockedExchange(&gCapture->Enabled,1);
