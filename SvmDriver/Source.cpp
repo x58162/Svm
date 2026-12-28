@@ -41,6 +41,7 @@ static KMUTEX g_VmcbMutex;
 typedef struct _SVM_PROCESS_RANGE_PAGE
 {
     PVOID ShadowPage;
+    PHYSICAL_ADDRESS OriginalHostPa;
     PHYSICAL_ADDRESS ShadowHostPa;
     ULONG64 GuestPhysicalAddress;
 } SVM_PROCESS_RANGE_PAGE, *PSVM_PROCESS_RANGE_PAGE;
@@ -1830,8 +1831,42 @@ static NTSTATUS PrepareProcessRangeSnapshot(
     Context->TargetRangeBaseVa = baseVa;
     Context->TargetRangePageCount = pageCount;
 
+    // Verify pinned MDL PFNs against the physical pages backing the system VA.
+    PPFN_NUMBER mdlPfns = MmGetMdlPfnArray(mdl);
+    if (mdlPfns == nullptr)
+    {
+        ReleaseTargetProcessRange(Context);
+        return STATUS_INVALID_ADDRESS;
+    }
+
     for (ULONG i = 0; i < pageCount; ++i)
     {
+        const ULONG64 mdlPhysicalPage = ((ULONG64)mdlPfns[i]) << PAGE_SHIFT;
+        const PHYSICAL_ADDRESS systemPhysicalAddress =
+            MmGetPhysicalAddress((PUCHAR)systemVa +
+                ((SIZE_T)i * SVM_GUEST_PAGE_SIZE));
+        const ULONG64 systemPhysicalPage =
+            ((ULONG64)systemPhysicalAddress.QuadPart) &
+            ~(SVM_GUEST_PAGE_SIZE - 1);
+
+        if (mdlPhysicalPage != systemPhysicalPage)
+        {
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] ORIGINAL PFN AUDIT page=%lu/%lu MDL-HPA=0x%llX SystemVA-HPA=0x%llX; refusing shadow map\n",
+                i + 1, pageCount,
+                (unsigned long long)mdlPhysicalPage,
+                (unsigned long long)systemPhysicalPage);
+            ReleaseTargetProcessRange(Context);
+            return STATUS_DATA_ERROR;
+        }
+
+        Context->TargetRangePages[i].OriginalHostPa.QuadPart =
+            (LONGLONG)mdlPhysicalPage;
+        SVM_EVENT("[SVM][NPT][PROCESS] ORIGINAL PFN AUDIT PASS page=%lu/%lu PID=%lu VA=0x%llX HPA=0x%llX\n",
+            i + 1, pageCount, Request->ProcessId,
+            (unsigned long long)(baseVa +
+                ((ULONG64)i * SVM_GUEST_PAGE_SIZE)),
+            (unsigned long long)mdlPhysicalPage);
+
         PHYSICAL_ADDRESS lowest = {};
         PHYSICAL_ADDRESS highest = {};
         PHYSICAL_ADDRESS boundary = {};
@@ -1881,9 +1916,10 @@ static NTSTATUS PrepareProcessRangeSnapshot(
         Context->TargetRangePages[i].ShadowHostPa = shadowPa;
         Context->TargetRangePages[i].GuestPhysicalAddress = guestPa;
         ++Context->TargetRangeMappedPageCount;
-        SVM_EVENT("[SVM][NPT][PROCESS] MAP page=%lu/%lu GVA=0x%llX GPA=0x%llX ShadowHPA=0x%llX\n",
+        SVM_EVENT("[SVM][NPT][PROCESS] MAP page=%lu/%lu GVA=0x%llX GPA=0x%llX OriginalHPA=0x%llX ShadowHPA=0x%llX\n",
             i + 1, pageCount, (unsigned long long)guestVa,
             (unsigned long long)guestPa,
+            (unsigned long long)Context->TargetRangePages[i].OriginalHostPa.QuadPart,
             (unsigned long long)shadowPa.QuadPart);
     }
 
@@ -1948,9 +1984,10 @@ static NTSTATUS PrepareProcessRangeSnapshot(
             return STATUS_DATA_ERROR;
         }
 
-        SVM_EVENT("[SVM][NPT][PROCESS] RANGE WALK PASS page=%lu/%lu GVA=0x%llX GPA=0x%llX HPA=0x%llX; SHADOW COPY PASS; HOST SHADOW ISOLATION PASS\n",
+        SVM_EVENT("[SVM][NPT][PROCESS] RANGE WALK PASS page=%lu/%lu GVA=0x%llX GPA=0x%llX OriginalHPA=0x%llX ShadowHPA=0x%llX; SHADOW COPY PASS; HOST SHADOW ISOLATION PASS\n",
             i + 1, pageCount, (unsigned long long)guestVa,
             (unsigned long long)resolvedGpa,
+            (unsigned long long)Context->TargetRangePages[i].OriginalHostPa.QuadPart,
             (unsigned long long)resolvedHpa);
     }
 
