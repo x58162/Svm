@@ -1597,11 +1597,16 @@ static NTSTATUS PrepareProcessValueSnapshot(
     //   ECX = dword [pinned Original mapping + page offset]
     //   EDX = dword [private Shadow mapping + page offset]
     //   EAX = SVM1; VMMCALL
+    // Store both Guest read results into the already mapped Guest stack page.
+    // This avoids relying on RCX/RDX surviving the C++ VMRUN wrapper: VMCB
+    // architecturally saves RAX, while the other GPRs are not in Save State.
     static const UCHAR dualReadPayload[] = {
         0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, original GVA
         0x8B, 0x08,                   // mov ecx, [rax]
+        0x89, 0x0D, 0x00,0x11,0x40,0x00, // mov [0x401100], ecx
         0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, shadow GVA
         0x8B, 0x10,                   // mov edx, [rax]
+        0x89, 0x15, 0x04,0x11,0x40,0x00, // mov [0x401104], edx
         0xB8, 0x53, 0x56, 0x4D, 0x31,// mov eax, SVM1
         0x0F, 0x01, 0xD9,             // vmmcall
         0xF4                          // hlt
@@ -1612,23 +1617,27 @@ static NTSTATUS PrepareProcessValueSnapshot(
     const ULONG64 shadowReadAddress = shadowGuestVa + pageOffset;
     RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 2,
         &originalReadAddress, sizeof(originalReadAddress));
-    RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 14,
+    RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 20,
         &shadowReadAddress, sizeof(shadowReadAddress));
+    *(volatile ULONG*)((PUCHAR)Context->GuestMemory.StackPage + 0x100) = 0;
+    *(volatile ULONG*)((PUCHAR)Context->GuestMemory.StackPage + 0x104) = 0;
 
     PUCHAR guestCode = (PUCHAR)Context->GuestMemory.CodePage;
     Context->GuestMemory.GuestPayloadVerified =
         guestCode[0] == 0x48 && guestCode[1] == 0xB8 &&
         guestCode[10] == 0x8B && guestCode[11] == 0x08 &&
-        guestCode[12] == 0x48 && guestCode[13] == 0xB8 &&
-        guestCode[22] == 0x8B && guestCode[23] == 0x10 &&
-        guestCode[24] == 0xB8 && guestCode[25] == 0x53 &&
-        guestCode[26] == 0x56 && guestCode[27] == 0x4D &&
-        guestCode[28] == 0x31 && guestCode[29] == 0x0F &&
-        guestCode[30] == 0x01 && guestCode[31] == 0xD9 &&
-        guestCode[32] == 0xF4 &&
+        guestCode[12] == 0x89 && guestCode[13] == 0x0D &&
+        guestCode[18] == 0x48 && guestCode[19] == 0xB8 &&
+        guestCode[28] == 0x8B && guestCode[29] == 0x10 &&
+        guestCode[30] == 0x89 && guestCode[31] == 0x15 &&
+        guestCode[36] == 0xB8 && guestCode[37] == 0x53 &&
+        guestCode[38] == 0x56 && guestCode[39] == 0x4D &&
+        guestCode[40] == 0x31 && guestCode[41] == 0x0F &&
+        guestCode[42] == 0x01 && guestCode[43] == 0xD9 &&
+        guestCode[44] == 0xF4 &&
         RtlCompareMemory(guestCode + 2, &originalReadAddress,
             sizeof(originalReadAddress)) == sizeof(originalReadAddress) &&
-        RtlCompareMemory(guestCode + 14, &shadowReadAddress,
+        RtlCompareMemory(guestCode + 20, &shadowReadAddress,
             sizeof(shadowReadAddress)) == sizeof(shadowReadAddress);
     if (!Context->GuestMemory.GuestPayloadVerified)
     {
@@ -2519,8 +2528,10 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
     {
         if (context->TargetPageSystemVa == nullptr)
             return STATUS_INVALID_DEVICE_STATE;
-        const ULONG guestOriginalRead = (ULONG)context->Vmcb->StateSave.Rcx;
-        const ULONG guestShadowRead = (ULONG)context->Vmcb->StateSave.Rdx;
+        const ULONG guestOriginalRead = *(volatile ULONG*)(
+            (PUCHAR)context->GuestMemory.StackPage + 0x100);
+        const ULONG guestShadowRead = *(volatile ULONG*)(
+            (PUCHAR)context->GuestMemory.StackPage + 0x104);
         const ULONG pinnedOriginal = *(volatile ULONG*)(
             (PUCHAR)context->TargetPageSystemVa + context->LastNptValueOffset);
         if (guestOriginalRead != context->GuestMemory.TestExpectedValue ||
