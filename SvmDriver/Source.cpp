@@ -824,6 +824,55 @@ SvmVmrunPreflight(
             sizeof(expectedRangePayload))
             return STATUS_DATA_ERROR;
     }
+    else if (Context->DualReadTestEnabled)
+    {
+        // Validate the exact dual-read payload staged by PrepareProcessValueSnapshot.
+        // The Guest reads the pinned Original and private Shadow aliases, then
+        // stores both results in the already mapped Guest stack page.
+        if (Context->TargetPageMdl == nullptr ||
+            Context->TargetPageSystemVa == nullptr ||
+            Context->GuestMemory.TestOriginalPage == nullptr ||
+            Context->GuestMemory.TestShadowPage == nullptr ||
+            Context->LastNptValueOffset > (SVM_GUEST_PAGE_SIZE - sizeof(ULONG)))
+            return STATUS_INVALID_DEVICE_STATE;
+
+        UCHAR expectedDualPayload[] = {
+            0x48, 0xB8, 0,0,0,0,0,0,0,0,
+            0x8B, 0x08,
+            0x89, 0x0D, 0x00,0x11,0x40,0x00,
+            0x48, 0xB8, 0,0,0,0,0,0,0,0,
+            0x8B, 0x10,
+            0x89, 0x15, 0x04,0x11,0x40,0x00,
+            0xB8, 0x53, 0x56, 0x4D, 0x31,
+            0x0F, 0x01, 0xD9,
+            0xF4
+        };
+        const ULONG64 expectedOriginalGva = 0x40000000ULL + Context->LastNptValueOffset;
+        const ULONG64 expectedShadowGva = 0x40001000ULL + Context->LastNptValueOffset;
+        RtlCopyMemory(expectedDualPayload + 2,
+            &expectedOriginalGva, sizeof(expectedOriginalGva));
+        RtlCopyMemory(expectedDualPayload + 20,
+            &expectedShadowGva, sizeof(expectedShadowGva));
+
+        if (RtlCompareMemory(Context->GuestMemory.CodePage,
+                expectedDualPayload, sizeof(expectedDualPayload)) !=
+            sizeof(expectedDualPayload))
+            return STATUS_DATA_ERROR;
+
+        const ULONG originalBeforeEntry = *(volatile ULONG*)(
+            (PUCHAR)Context->TargetPageSystemVa + Context->LastNptValueOffset);
+        const ULONG shadowBeforeEntry = *(volatile ULONG*)(
+            (PUCHAR)Context->GuestMemory.TestShadowPage + Context->LastNptValueOffset);
+        if (originalBeforeEntry != Context->GuestMemory.TestExpectedValue ||
+            shadowBeforeEntry != Context->GuestMemory.TestReplacementValue)
+        {
+            DbgPrint("[SVM][PREFLIGHT][FAIL] DUALREAD staged values changed Original=%lu Shadow=%lu ExpectedOriginal=%lu ExpectedShadow=%lu; Guest entry refused\\n",
+                originalBeforeEntry, shadowBeforeEntry,
+                Context->GuestMemory.TestExpectedValue,
+                Context->GuestMemory.TestReplacementValue);
+            return STATUS_REVISION_MISMATCH;
+        }
+    }
     else
     {
         UCHAR expectedNptTail[] = {
