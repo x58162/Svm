@@ -1,5 +1,3 @@
-#define UNICODE
-#define _UNICODE
 #define WIN32_LEAN_AND_MEAN
 #include <Windows.h>
 #include "..\\include\\SvmShared.h"
@@ -30,6 +28,8 @@ HANDLE hCaptureMapping=nullptr; MLCAP_SHARED* gCapture=nullptr; LONG gMonitorRea
 HANDLE hTarget=nullptr; DWORD targetPid=0; Kind kind=Kind::I32;
 std::vector<Hit> hits; bool baseline=false; bool nptMapOwned=false; bool nptRangeMapped=false; DWORD nptMappedPid=0; uintptr_t nptMappedAddress=0;
 constexpr size_t MAX_HITS=100000, CHUNK=1<<20;
+
+void CloseCapture();
 
 void Status(const std::wstring&s){SetWindowTextW(hStatus,s.c_str());}
 size_t ValueSize(){switch(kind){case Kind::U8:return 1;case Kind::I32:return 4;case Kind::I64:return 8;case Kind::F32:return 4;case Kind::F64:return 8;}return 4;}
