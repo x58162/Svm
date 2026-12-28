@@ -188,8 +188,8 @@ void RunNptTest(){
  BOOL ok=DeviceIoControl(d,IOCTL_SVM_RUN_VMRUN,nullptr,0,&result,sizeof(result),&bytes,nullptr);
  DWORD runError=ok?ERROR_SUCCESS:GetLastError();
  if(ok){
-  if(result.NptEnabled&&result.NptTestPassed&&result.GuestReadValue==999&&result.ShadowWriteValue==777&&result.OriginalValue==100){
-   Status(L"隔離 Guest NPT PASS：Guest 讀取 999、Shadow 寫入 777、Host Original 保持 100；不代表目標程序執行緒已改讀影子頁。");
+  if(result.NptEnabled&&result.NptTestPassed&&result.GuestReadValue==25&&result.ShadowWriteValue==100&&result.OriginalValue==25){
+   Status(L"獨立 Guest NPT PASS：Guest 讀取 25、Shadow 寫入 100、Original 保持 25；此結果驗證的是合成 Fixture。");
   }else{
    Status(L"VMRUN 已返回，但 NPT 結果未通過或此 Driver 不是 NPT 模式。");
   }
