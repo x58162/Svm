@@ -3041,10 +3041,13 @@ static NTSTATUS DispatchDeviceControl(
                     (PUCHAR)nptContext->GuestMemory.TestOriginalPage + valueOffset);
                 if (nptContext->NptFaultObserved)
                 {
+                    // Report the values sampled after the retried Guest store:
+                    // Shadow must contain the replacement while the pinned
+                    // original process page must retain the expected value.
                     shadowValue = nptContext->LastNptShadowValue;
                     originalValue = nptContext->LastNptOriginalValue;
                     result->NptTestPassed =
-                        (shadowValue == nptContext->GuestMemory.TestExpectedValue &&
+                        (shadowValue == nptContext->GuestMemory.TestReplacementValue &&
                          originalValue == nptContext->GuestMemory.TestExpectedValue) ? 1 : 0;
                 }
                 else
