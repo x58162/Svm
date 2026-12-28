@@ -1,0 +1,138 @@
+#define WIN32_LEAN_AND_MEAN
+#include <Windows.h>
+#include <TlHelp32.h>
+#include <Winsock2.h>
+#include <Ws2tcpip.h>
+#include <cstdint>
+#include <cstring>
+
+#pragma comment(lib, "Ws2_32.lib")
+
+namespace {
+constexpr LONG kSlots = 256;
+constexpr DWORD kPayload = 512;
+constexpr DWORD kMagic = 0x4D4C4341; // MLCA
+enum Api : DWORD { ApiSend = 1, ApiSendTo = 2 };
+
+struct Event {
+    volatile LONG Ready;
+    ULONGLONG Tick;
+    DWORD ApiId;
+    ULONG_PTR SocketValue;
+    DWORD Requested;
+    LONG Result;
+    DWORD Captured;
+    BYTE Data[kPayload];
+};
+struct Shared {
+    DWORD Magic;
+    DWORD Version;
+    volatile LONG Enabled;
+    volatile LONG WriteIndex;
+    Event Events[kSlots];
+};
+Shared* gShared = nullptr;
+decltype(&::send) gSend = nullptr;
+decltype(&::sendto) gSendTo = nullptr;
+HANDLE gStop = nullptr;
+
+void Record(DWORD api, SOCKET s, const char* data, int len, int result) {
+    Shared* p = gShared;
+    if (!p || p->Magic != kMagic || !p->Enabled || !data || len <= 0) return;
+    LONG slot = InterlockedIncrement(&p->WriteIndex) - 1;
+    Event& e = p->Events[(DWORD)slot % kSlots];
+    InterlockedExchange(&e.Ready, 0);
+    e.Tick = GetTickCount64();
+    e.ApiId = api;
+    e.SocketValue = (ULONG_PTR)s;
+    e.Requested = (DWORD)len;
+    e.Result = result;
+    e.Captured = (DWORD)((len < (int)kPayload) ? len : kPayload);
+    __try { memcpy(e.Data, data, e.Captured); }
+    __except (EXCEPTION_EXECUTE_HANDLER) { e.Captured = 0; }
+    MemoryBarrier();
+    InterlockedExchange(&e.Ready, slot + 1);
+}
+
+int WSAAPI HookSend(SOCKET s, const char* b, int n, int f) {
+    int r = gSend ? gSend(s, b, n, f) : SOCKET_ERROR;
+    Record(ApiSend, s, b, n, r);
+    return r;
+}
+int WSAAPI HookSendTo(SOCKET s, const char* b, int n, int f, const sockaddr* to, int tolen) {
+    int r = gSendTo ? gSendTo(s, b, n, f, to, tolen) : SOCKET_ERROR;
+    Record(ApiSendTo, s, b, n, r);
+    return r;
+}
+
+bool PatchModule(HMODULE mod) {
+    if (!mod) return false;
+    auto base = reinterpret_cast<BYTE*>(mod);
+    auto dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
+    if (dos->e_magic != IMAGE_DOS_SIGNATURE) return false;
+    auto nt = reinterpret_cast<IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
+    auto dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress || !dir.Size) return false;
+    auto desc = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress);
+    bool changed = false;
+    for (; desc->Name; ++desc) {
+        const char* dll = reinterpret_cast<const char*>(base + desc->Name);
+        if (_stricmp(dll, "ws2_32.dll") != 0) continue;
+        auto names = reinterpret_cast<IMAGE_THUNK_DATA*>(base + (desc->OriginalFirstThunk ? desc->OriginalFirstThunk : desc->FirstThunk));
+        auto funcs = reinterpret_cast<IMAGE_THUNK_DATA*>(base + desc->FirstThunk);
+        for (; names->u1.AddressOfData; ++names, ++funcs) {
+            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
+            auto ibn = reinterpret_cast<IMAGE_IMPORT_BY_NAME*>(base + names->u1.AddressOfData);
+            FARPROC replacement = nullptr;
+            if (strcmp(reinterpret_cast<char*>(ibn->Name), "send") == 0) {
+                if (!gSend) gSend = reinterpret_cast<decltype(gSend)>(GetProcAddress(GetModuleHandleW(L"ws2_32.dll"), "send"));
+                replacement = reinterpret_cast<FARPROC>(&HookSend);
+            } else if (strcmp(reinterpret_cast<char*>(ibn->Name), "sendto") == 0) {
+                if (!gSendTo) gSendTo = reinterpret_cast<decltype(gSendTo)>(GetProcAddress(GetModuleHandleW(L"ws2_32.dll"), "sendto"));
+                replacement = reinterpret_cast<FARPROC>(&HookSendTo);
+            }
+            if (!replacement || reinterpret_cast<FARPROC>(funcs->u1.Function) == replacement) continue;
+            DWORD old = 0;
+            if (VirtualProtect(&funcs->u1.Function, sizeof(ULONG_PTR), PAGE_READWRITE, &old)) {
+                funcs->u1.Function = reinterpret_cast<ULONG_PTR>(replacement);
+                DWORD ignored = 0;
+                VirtualProtect(&funcs->u1.Function, sizeof(ULONG_PTR), old, &ignored);
+                changed = true;
+            }
+        }
+    }
+    return changed;
+}
+
+DWORD WINAPI Worker(void*) {
+    wchar_t name[96]{};
+    swprintf_s(name, L"Local\\MemoryLabCapture_%lu", GetCurrentProcessId());
+    HANDLE map = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, name);
+    if (!map) return 0;
+    gShared = static_cast<Shared*>(MapViewOfFile(map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)));
+    if (!gShared) { CloseHandle(map); return 0; }
+    auto stop = gStop;
+    while (WaitForSingleObject(stop, 500) == WAIT_TIMEOUT) {
+        HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
+        if (snap != INVALID_HANDLE_VALUE) {
+            MODULEENTRY32W me{}; me.dwSize = sizeof(me);
+            if (Module32FirstW(snap, &me)) do { PatchModule(me.hModule); } while (Module32NextW(snap, &me));
+            CloseHandle(snap);
+        }
+    }
+    UnmapViewOfFile(gShared); gShared = nullptr; CloseHandle(map);
+    return 0;
+}
+}
+
+BOOL WINAPI DllMain(HINSTANCE h, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        DisableThreadLibraryCalls(h);
+        gStop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+        if (gStop) { HANDLE t = CreateThread(nullptr, 0, Worker, nullptr, 0, nullptr); if (t) CloseHandle(t); }
+    } else if (reason == DLL_PROCESS_DETACH) {
+        if (gStop) { SetEvent(gStop); CloseHandle(gStop); gStop = nullptr; }
+    }
+    return TRUE;
+}
