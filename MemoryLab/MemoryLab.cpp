@@ -364,7 +364,7 @@ void PollMonitor(){
  if(end-gMonitorRead>MLCAP_SLOTS)gMonitorRead=end-MLCAP_SLOTS;
  while(gMonitorRead<end){
   LONG index=gMonitorRead++;auto&src=gCapture->Events[(DWORD)index%MLCAP_SLOTS];
-  if(InterlockedCompareExchange(&src.Ready,0,0)!=index+1)continue;
+  if(InterlockedCompareExchange(&src.Ready,0,0)!=index+1)break;
   MLCAP_EVENT e{};memcpy(&e,&src,sizeof(e));
   if(InterlockedCompareExchange(&src.Ready,0,0)!=index+1)continue;
   gMonitorEvents.push_back(e);if(gMonitorEvents.size()>MLCAP_SLOTS)gMonitorEvents.erase(gMonitorEvents.begin());
