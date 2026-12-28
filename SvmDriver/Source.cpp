@@ -1866,7 +1866,11 @@ static NTSTATUS PrepareProcessRangeSnapshot(
             (unsigned long long)(baseVa +
                 ((ULONG64)i * SVM_GUEST_PAGE_SIZE)),
             (unsigned long long)mdlPhysicalPage);
+    }
 
+    // Only allocate/publish shadow pages after the complete PFN audit passes.
+    for (ULONG i = 0; i < pageCount; ++i)
+    {
         PHYSICAL_ADDRESS lowest = {};
         PHYSICAL_ADDRESS highest = {};
         PHYSICAL_ADDRESS boundary = {};
