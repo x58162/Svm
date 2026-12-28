@@ -47,7 +47,7 @@ void Record(DWORD api, SOCKET s, const char* data, int len, int result) {
     e.SocketValue = (ULONG_PTR)s;
     e.Requested = (DWORD)len;
     e.Result = result;
-    e.Captured = (DWORD)((len < (int)kPayload) ? len : kPayload);
+    int actual = (result > 0) ? ((result < len) ? result : len) : 0;\n    e.Captured = (DWORD)((actual < (int)kPayload) ? actual : kPayload);
     __try { memcpy(e.Data, data, e.Captured); }
     __except (EXCEPTION_EXECUTE_HANDLER) { e.Captured = 0; }
     MemoryBarrier();
