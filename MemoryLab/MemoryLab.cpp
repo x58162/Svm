@@ -189,10 +189,10 @@ void RunNptProcessValueTest(){
  SVM_STATUS result{};
  BOOL ok=DeviceIoControl(d,IOCTL_SVM_RUN_PROCESS_VALUE,&request,sizeof(request),&result,sizeof(result),&bytes,nullptr);
  DWORD error=ok?ERROR_SUCCESS:GetLastError();
- if(ok&&result.NptTestPassed&&result.NptFaultObserved&&result.GuestReadValue==expected&&result.ShadowWriteValue==expected&&result.OriginalValue==expected&&(result.NptFaultInfo1&2ULL)!=0){
-  std::wostringstream message;message<<L"PROCESS NPT NPF PASS：PID "<<targetPid<<L" 原值="<<expected<<L"；Guest 嘗試寫入="<<replacement<<L" 被 NPT 阻擋；Shadow="<<result.ShadowWriteValue<<L"、Original="<<result.OriginalValue<<L" 均未改變。 GPA=0x"<<std::hex<<result.NptFaultGpa<<L" Info1=0x"<<result.NptFaultInfo1<<L" RIP=0x"<<result.NptFaultGuestRip;Status(message.str());
+ if(ok&&result.NptTestPassed&&result.NptFaultObserved&&result.GuestReadValue==expected&&result.ShadowWriteValue==(ULONG)replacement&&result.OriginalValue==expected&&(result.NptFaultInfo1&2ULL)!=0){
+  std::wostringstream message;message<<L"PROCESS NPT SHADOW PASS：PID "<<targetPid<<L"；GuestRead="<<result.GuestReadValue<<L"；ShadowAfter="<<result.ShadowWriteValue<<L"；OriginalAfter="<<result.OriginalValue<<L"（保持原值）。 NPF GPA=0x"<<std::hex<<result.NptFaultGpa<<L" Info1=0x"<<result.NptFaultInfo1<<L" RIP=0x"<<result.NptFaultGuestRip;Status(message.str());
  }else{
-  Status(L"PROCESS NPT 失敗，Win32="+std::to_wstring(error)+L"；確認目標值未在掃描後改變。");
+  std::wostringstream message;message<<L"PROCESS NPT 驗證失敗：Win32="<<error<<L" NptPassed="<<result.NptTestPassed<<L" NPF="<<result.NptFaultObserved<<L" GuestRead="<<result.GuestReadValue<<L" ShadowAfter="<<result.ShadowWriteValue<<L" OriginalAfter="<<result.OriginalValue<<L" Expected="<<expected<<L" Replacement="<<replacement<<L" Info1=0x"<<std::hex<<result.NptFaultInfo1;Status(message.str());
  }
  if(ownAllocation){SVM_STATUS ignored{};DeviceIoControl(d,IOCTL_SVM_FREE_VMCB,nullptr,0,&ignored,sizeof(ignored),&bytes,nullptr);}
  CloseHandle(d);
