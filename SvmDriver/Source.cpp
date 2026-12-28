@@ -1659,7 +1659,7 @@ static NTSTATUS PrepareProcessRangeSnapshot(
     {
         KeStackAttachProcess((PRKPROCESS)process, &apc);
         attached = TRUE;
-        MmProbeAndLockPages(mdl, UserMode, IoReadAccess);
+        MmProbeAndLockPages(mdl, UserMode, IoModifyAccess);
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
@@ -2467,25 +2467,51 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
 
         const ULONG shadowValue = *(volatile ULONG*)(
             (PUCHAR)context->TargetRangePages[pageIndex].ShadowPage + pageOffset);
-        const ULONG originalValue = *(volatile ULONG*)(
+        volatile LONG* originalWord = (volatile LONG*)(
             (PUCHAR)context->TargetRangeSystemVa + context->RangeTestOffset);
+        const ULONG originalBeforeCommit = (ULONG)*originalWord;
         if (shadowValue != context->RangeTestReplacementValue ||
-            originalValue != context->RangeTestExpectedValue)
+            originalBeforeCommit != context->RangeTestExpectedValue)
         {
-            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] RANGE GUEST isolation shadow=%lu expected=%lu original=%lu expected=%lu\n",
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] RANGE GUEST verify shadow=%lu expected=%lu original=%lu expected=%lu; writeback skipped\\n",
                 shadowValue, context->RangeTestReplacementValue,
-                originalValue, context->RangeTestExpectedValue);
+                originalBeforeCommit, context->RangeTestExpectedValue);
+            return STATUS_DATA_ERROR;
+        }
+
+        // Commit only the tested 4-byte word. The MDL was locked with
+        // IoModifyAccess, and compare/exchange prevents overwriting a value
+        // that the target process changed while Guest execution was running.
+        const LONG priorValue = InterlockedCompareExchange(
+            originalWord,
+            (LONG)context->RangeTestReplacementValue,
+            (LONG)context->RangeTestExpectedValue);
+        if ((ULONG)priorValue != context->RangeTestExpectedValue)
+        {
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] WRITEBACK conflict VA=0x%llX expected-before=%lu observed=%lu; target was not overwritten\\n",
+                (unsigned long long)context->RangeTestAddress,
+                context->RangeTestExpectedValue, (ULONG)priorValue);
+            return STATUS_RETRY;
+        }
+
+        KeMemoryBarrier();
+        const ULONG originalAfterCommit = (ULONG)*originalWord;
+        if (originalAfterCommit != context->RangeTestReplacementValue)
+        {
+            SVM_EVENT("[SVM][NPT][PROCESS][FAIL] WRITEBACK verify VA=0x%llX expected=%lu observed=%lu\\n",
+                (unsigned long long)context->RangeTestAddress,
+                context->RangeTestReplacementValue, originalAfterCommit);
             return STATUS_DATA_ERROR;
         }
 
         context->VmrunPassed = TRUE;
-        SVM_EVENT("[SVM][NPT][PROCESS][GUEST] PASS VA=0x%llX Shadow=%lu Original=%lu unchanged; Guest VMMCALL verified; Host MSR restore PASS\n",
+        SVM_EVENT("[SVM][NPT][PROCESS][GUEST] PASS VA=0x%llX Shadow=%lu OriginalBefore=%lu OriginalAfter=%lu; Guest VMMCALL, guarded writeback and Host MSR restore PASS\\n",
             (unsigned long long)context->RangeTestAddress,
-            shadowValue, originalValue);
+            shadowValue, originalBeforeCommit, originalAfterCommit);
         return STATUS_SUCCESS;
     }
 
-    const ULONG64 pageOffset = context->TargetProcessAddress &
+    const ULONG64 pageOffset = context->TargetProcessAddress    const ULONG64 pageOffset = context->TargetProcessAddress &
         (SVM_GUEST_PAGE_SIZE - 1);
     const ULONG shadowValue =
         *(volatile ULONG*)((PUCHAR)context->GuestMemory.TestShadowPage + pageOffset);
@@ -2990,7 +3016,7 @@ static NTSTATUS DispatchDeviceControl(
                         (PUCHAR)nptContext->TargetRangeSystemVa + nptContext->RangeTestOffset);
                     result->NptTestPassed =
                         (shadowValue == nptContext->RangeTestReplacementValue &&
-                         originalValue == nptContext->RangeTestExpectedValue) ? 1 : 0;
+                         originalValue == nptContext->RangeTestReplacementValue) ? 1 : 0;
                     result->GuestReadValue = nptContext->RangeTestExpectedValue;
                     result->ShadowWriteValue = shadowValue;
                     result->OriginalValue = originalValue;
