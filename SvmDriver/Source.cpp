@@ -2511,7 +2511,7 @@ static NTSTATUS RunSingleCpuVmrunSmokeTest()
         return STATUS_SUCCESS;
     }
 
-    const ULONG64 pageOffset = context->TargetProcessAddress    const ULONG64 pageOffset = context->TargetProcessAddress &
+    const ULONG64 pageOffset = context->TargetProcessAddress &
         (SVM_GUEST_PAGE_SIZE - 1);
     const ULONG shadowValue =
         *(volatile ULONG*)((PUCHAR)context->GuestMemory.TestShadowPage + pageOffset);
