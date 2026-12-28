@@ -275,7 +275,15 @@ void WriteHit(){
  if(r<0||(size_t)r>=hits.size()){Status(L"請選取一筆結果");return;}
  kind=(Kind)SendMessageW(hType,CB_GETCURSEL,0,0);wchar_t t[128]{};GetWindowTextW(hWrite,t,128);std::vector<unsigned char>b;if(!Parse(t,b)){Status(L"寫入值格式錯誤");return;}
  SIZE_T z=0;if(!WriteProcessMemory(hTarget,(LPVOID)hits[r].address,b.data(),b.size(),&z)||z!=b.size()){Status(L"寫入失敗，錯誤碼 "+std::to_wstring(GetLastError()));return;}
- hits[r].old=b;ShowHits();ListView_SetItemState(hList,r,LVIS_SELECTED,LVIS_SELECTED);Status(L"寫入完成。這是一般程序寫入，不是 NPT 視圖虛擬化。");
+ // Read the target address back immediately; do not report success based on the write call alone.
+ std::vector<unsigned char> verify(b.size());
+ if(!Read(hits[r].address,verify.data(),verify.size())){Status(L"寫入呼叫已返回，但讀回驗證失敗，Win32="+std::to_wstring(GetLastError()));return;}
+ if(memcmp(verify.data(),b.data(),b.size())!=0){
+  hits[r].old=verify;ShowHits();ListView_SetItemState(hList,r,LVIS_SELECTED,LVIS_SELECTED);
+  Status(L"寫入後讀回值不同：目標程序可能立即覆寫此地址；目前讀回="+Display(verify.data()));return;
+ }
+ hits[r].old=verify;ShowHits();ListView_SetItemState(hList,r,LVIS_SELECTED,LVIS_SELECTED);
+ Status(L"寫入並讀回驗證成功：地址值="+Display(verify.data())+L"。這是一般程序記憶體寫入。");
 }
 HWND Label(HWND p,const wchar_t*s,int x,int y,int w){return CreateWindowW(L"STATIC",s,WS_CHILD|WS_VISIBLE,x,y,w,24,p,nullptr,nullptr,nullptr);}
 HWND Button(HWND p,const wchar_t*s,int id,int x,int y,int w){return CreateWindowW(L"BUTTON",s,WS_CHILD|WS_VISIBLE,x,y,w,27,p,(HMENU)(INT_PTR)id,nullptr,nullptr);}
