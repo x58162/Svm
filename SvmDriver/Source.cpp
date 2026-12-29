@@ -921,16 +921,20 @@ SvmVmrunPreflight(
             0x0F, 0x01, 0xD9,
             0xF4
         };
-        const ULONG64 expectedOriginalGva = 0x40000000ULL + Context->LastNptValueOffset;
-        const ULONG64 expectedShadowGva = 0x40001000ULL + Context->LastNptValueOffset;
+        // PrepareProcessValueSnapshot patches all four MOV RAX immediates
+        // with the caller-selected process VA. The Guest page tables map that
+        // same numeric GVA to the Shadow-backed GPA, so preflight must validate
+        // the exact process VA rather than the obsolete 0x40000000/0x40001000
+        // fixture aliases.
+        const ULONG64 expectedGuestGva = Context->TargetProcessAddress;
         RtlCopyMemory(expectedDualPayload + 2,
-            &expectedOriginalGva, sizeof(expectedOriginalGva));
+            &expectedGuestGva, sizeof(expectedGuestGva));
         RtlCopyMemory(expectedDualPayload + 26,
-            &expectedShadowGva, sizeof(expectedShadowGva));
+            &expectedGuestGva, sizeof(expectedGuestGva));
         RtlCopyMemory(expectedDualPayload + 50,
-            &expectedShadowGva, sizeof(expectedShadowGva));
+            &expectedGuestGva, sizeof(expectedGuestGva));
         RtlCopyMemory(expectedDualPayload + 74,
-            &expectedShadowGva, sizeof(expectedShadowGva));
+            &expectedGuestGva, sizeof(expectedGuestGva));
 
         const SIZE_T dualPayloadMatch = RtlCompareMemory(
             Context->GuestMemory.CodePage,
