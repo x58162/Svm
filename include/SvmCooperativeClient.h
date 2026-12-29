@@ -7,7 +7,7 @@
 
 #include <Windows.h>
 #include <cstdint>
-#include "..\\include\\SvmShared.h"
+#include "SvmShared.h"
 
 struct SVM_COOPERATIVE_READ_RESULT
 {
