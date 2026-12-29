@@ -18,7 +18,7 @@
 #include <iomanip>
 #pragma comment(lib, "Comctl32.lib")
 
-enum { C_PROCESS=1001,C_REFRESH,C_ATTACH,C_TYPE,C_VALUE,C_FIRST,C_FILTER,C_NEXT,C_WRITEVAL,C_WRITE,C_NPTTEST,C_NPTVALUE,C_LIST,C_STATUS,C_NPTMAP,C_ADDRESS,C_ADDRSEARCH,C_NPTUNMAP,C_MONITOR };
+enum { C_PROCESS=1001,C_REFRESH,C_ATTACH,C_TYPE,C_VALUE,C_FIRST,C_FILTER,C_NEXT,C_WRITEVAL,C_WRITE,C_NPTTEST,C_NPTVALUE,C_LIST,C_STATUS,C_NPTMAP,C_ADDRESS,C_ADDRSEARCH,C_NPTUNMAP,C_MONITOR,C_NPTSTART,C_NPTSTOP };
 enum class Kind { U8,I32,I64,F32,F64 };
 enum class Mode { Exact,Changed,Same,Increased,Decreased };
 struct Hit { uintptr_t address; std::vector<unsigned char> old; };
@@ -26,7 +26,7 @@ HWND hProc,hType,hValue,hFilter,hWrite,hList,hStatus,hAddress,hMonitorCheck;
 HWND hMonitorWindow=nullptr,hMonitorList=nullptr,hMonitorDetail=nullptr,hMonitorApiFilter=nullptr,hMonitorMin=nullptr,hMonitorMax=nullptr,hMonitorHex=nullptr,hMonitorAscii=nullptr,hMonitorClear=nullptr,hMonitorToggle=nullptr;
 HANDLE hCaptureMapping=nullptr; MLCAP_SHARED* gCapture=nullptr; LONG gMonitorRead=0; std::vector<MLCAP_EVENT> gMonitorEvents;
 HANDLE hTarget=nullptr; DWORD targetPid=0; Kind kind=Kind::I32;
-std::vector<Hit> hits; bool baseline=false; bool nptMapOwned=false; bool nptRangeMapped=false; DWORD nptMappedPid=0; uintptr_t nptMappedAddress=0;
+std::vector<Hit> hits; bool baseline=false; bool nptWorkloadRunning=false; unsigned long nptWorkloadRuns=0; bool nptMapOwned=false; bool nptRangeMapped=false; DWORD nptMappedPid=0; uintptr_t nptMappedAddress=0;
 constexpr size_t MAX_HITS=100000, CHUNK=1<<20;
 
 void CloseCapture();
@@ -487,7 +487,7 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   const wchar_t*fs[]={L"精確數值",L"已變更",L"未變更",L"增加",L"減少"};for(auto s:fs)SendMessageW(hFilter,CB_ADDSTRING,0,(LPARAM)s);SendMessageW(hFilter,CB_SETCURSEL,0,0);
   Button(h,L"再次掃描",C_NEXT,210,83,90);Label(h,L"寫入",316,88,38);hWrite=CreateWindowW(L"EDIT",L"999",WS_CHILD|WS_VISIBLE|WS_BORDER,354,84,75,25,h,(HMENU)C_WRITEVAL,nullptr,nullptr);
   Button(h,L"寫入選取",C_WRITE,438,83,90);Button(h,L"隔離 Guest 測試",C_NPTVALUE,536,83,110);Button(h,L"NPT映射頁",C_NPTMAP,675,10,110);Button(h,L"解除 NPT 映射",C_NPTUNMAP,675,83,110);
-  Label(h,L"指定地址",12,124,48);hAddress=CreateWindowW(L"EDIT",L"0x",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,64,120,210,25,h,(HMENU)C_ADDRESS,nullptr,nullptr);Button(h,L"查詢地址",C_ADDRSEARCH,284,119,90);hMonitorCheck=CreateWindowW(L"BUTTON",L"監控封包",WS_CHILD|WS_VISIBLE|BS_AUTOCHECKBOX,400,120,110,25,h,(HMENU)C_MONITOR,nullptr,nullptr);
+  Label(h,L"指定地址",12,124,48);hAddress=CreateWindowW(L"EDIT",L"0x",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,64,120,210,25,h,(HMENU)C_ADDRESS,nullptr,nullptr);Button(h,L"查詢地址",C_ADDRSEARCH,284,119,90);hMonitorCheck=CreateWindowW(L"BUTTON",L"監控封包",WS_CHILD|WS_VISIBLE|BS_AUTOCHECKBOX,400,120,100,25,h,(HMENU)C_MONITOR,nullptr,nullptr);Button(h,L"連續 Guest 驗證",C_NPTSTART,510,119,125);Button(h,L"停止",C_NPTSTOP,640,119,65);
   hList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,12,154,760,373,h,(HMENU)C_LIST,nullptr,nullptr);
   ListView_SetExtendedListViewStyle(hList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
   LVCOLUMNW c{};c.mask=LVCF_TEXT|LVCF_WIDTH;c.pszText=(LPWSTR)L"Address";c.cx=240;ListView_InsertColumn(hList,0,&c);c.pszText=(LPWSTR)L"Value";c.cx=180;ListView_InsertColumn(hList,1,&c);
@@ -502,8 +502,9 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   if(hStatus)MoveWindow(hStatus,12,statusTop,(std::max)(200,width-24),(std::max)(55,height-statusTop-12),TRUE);
   return 0;
  }
- if(m==WM_COMMAND){switch(LOWORD(w)){case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_NPTTEST:RunNptTest();return 0;case C_NPTVALUE:RunNptProcessValueTest();return 0;case C_NPTMAP:MapSelectedPageToNpt();return 0;case C_NPTUNMAP:UnmapSelectedPageFromNpt();return 0;case C_ADDRSEARCH:SearchAddress();return 0;case C_MONITOR:ToggleMonitor();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
- if(m==WM_DESTROY){ReleaseNptResources();CloseCapture();if(hMonitorWindow)DestroyWindow(hMonitorWindow);if(hTarget)CloseHandle(hTarget);hTarget=nullptr;targetPid=0;PostQuitMessage(0);return 0;}return DefWindowProcW(h,m,w,l);
+ if(m==WM_TIMER&&w==2){if(nptWorkloadRunning){++nptWorkloadRuns;RunNptProcessValueTest();}return 0;}
+ if(m==WM_COMMAND){switch(LOWORD(w)){case C_NPTSTART:if(!hTarget||ListView_GetNextItem(hList,-1,LVNI_SELECTED)<0){Status(L"請先附加程序並選取 4-byte 目標值");return 0;}if(!nptWorkloadRunning){nptWorkloadRuns=0;nptWorkloadRunning=true;SetTimer(h,2,1000,nullptr);Status(L"連續 Guest 驗證已啟動：每秒送出一次獨立 VMRUN；按「停止」結束。");}return 0;case C_NPTSTOP:if(nptWorkloadRunning){KillTimer(h,2);nptWorkloadRunning=false;Status(L"連續 Guest 驗證已停止；已送出請求數="+std::to_wstring(nptWorkloadRuns));}return 0;case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_NPTTEST:RunNptTest();return 0;case C_NPTVALUE:RunNptProcessValueTest();return 0;case C_NPTMAP:MapSelectedPageToNpt();return 0;case C_NPTUNMAP:UnmapSelectedPageFromNpt();return 0;case C_ADDRSEARCH:SearchAddress();return 0;case C_MONITOR:ToggleMonitor();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
+ if(m==WM_DESTROY){if(nptWorkloadRunning){KillTimer(h,2);nptWorkloadRunning=false;}ReleaseNptResources();CloseCapture();if(hMonitorWindow)DestroyWindow(hMonitorWindow);if(hTarget)CloseHandle(hTarget);hTarget=nullptr;targetPid=0;PostQuitMessage(0);return 0;}return DefWindowProcW(h,m,w,l);
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
  INITCOMMONCONTROLSEX x{sizeof(x),ICC_LISTVIEW_CLASSES};InitCommonControlsEx(&x);
