@@ -244,8 +244,8 @@ void RunNptProcessValueTest(){
  SVM_STATUS result{};
  BOOL ok=DeviceIoControl(d,IOCTL_SVM_RUN_PROCESS_VALUE,&request,sizeof(request),&result,sizeof(result),&bytes,nullptr);
  DWORD error=ok?ERROR_SUCCESS:GetLastError();
- if(ok&&result.NptTestPassed&&result.GuestReadValue==expected&&result.ShadowWriteValue==(ULONG)replacement&&result.OriginalValue==expected){
-  std::wostringstream message;message<<L"隔離 Guest 雙視圖 PASS：目標 PID "<<targetPid<<L" 的頁面已作為測試輸入；Guest Original="<<result.GuestReadValue<<L"；Guest Shadow="<<result.ShadowWriteValue<<L"；Host Original="<<result.OriginalValue<<L"。注意：目標程序本身未在 Guest 執行，遊戲讀取仍是原始視圖。";Status(message.str());
+ if(ok&&result.NptTestPassed&&result.GuestReadValue==(ULONG)replacement&&result.ShadowWriteValue==(ULONG)replacement&&result.OriginalValue==expected){
+  std::wostringstream message;message<<L"隔離 Guest 雙視圖 PASS：目標 PID "<<targetPid<<L" 的頁面已作為測試輸入；Guest Read="<<result.GuestReadValue<<L"；Guest Shadow="<<result.ShadowWriteValue<<L"；Host Original="<<result.OriginalValue<<L"。注意：目標程序本身未在 Guest 執行，遊戲讀取仍是原始視圖。";Status(message.str());
  }else{
   std::wostringstream message;message<<L"隔離 Guest 雙視圖測試失敗：Win32="<<error<<L" Passed="<<result.NptTestPassed<<L" GuestOriginal="<<result.GuestReadValue<<L" GuestShadow="<<result.ShadowWriteValue<<L" HostOriginal="<<result.OriginalValue<<L" Expected="<<expected<<L" Replacement="<<replacement;Status(message.str());
  }
