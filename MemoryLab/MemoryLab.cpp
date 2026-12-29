@@ -147,11 +147,15 @@ void FirstScan(){
   uintptr_t base=(uintptr_t)m.BaseAddress,end=base+m.RegionSize;if(end<=cur)break;
   DWORD p=m.Protect&0xff;bool ok=p==PAGE_READONLY||p==PAGE_READWRITE||p==PAGE_WRITECOPY||p==PAGE_EXECUTE_READ||p==PAGE_EXECUTE_READWRITE||p==PAGE_EXECUTE_WRITECOPY;
   if(m.State==MEM_COMMIT&&ok&&!(m.Protect&(PAGE_GUARD|PAGE_NOACCESS))){
+   // Keep an n-1 byte overlap so values spanning adjacent read chunks are not missed.
+   // Advancing by ask-(n-1) avoids duplicate candidate addresses in the next chunk.
    for(uintptr_t a=base;a<end&&hits.size()<MAX_HITS;){
     SIZE_T ask=(SIZE_T)(std::min)(uintptr_t(CHUNK),end-a),got=0;
-    if(ReadProcessMemory(hTarget,(LPCVOID)a,b.data(),ask,&got)&&got>=n)
-     for(SIZE_T k=0;k+n<=got&&hits.size()<MAX_HITS;++k)if(!memcmp(b.data()+k,want.data(),n)){Hit h{};h.address=a+k;h.old.assign(b.begin()+k,b.begin()+k+n);hits.push_back(std::move(h));}
-    a+=ask;
+    if(!ReadProcessMemory(hTarget,(LPCVOID)a,b.data(),ask,&got)||got<n)break;
+    for(SIZE_T k=0;k+n<=got&&hits.size()<MAX_HITS;++k)
+     if(!memcmp(b.data()+k,want.data(),n)){Hit h{};h.address=a+k;h.old.assign(b.begin()+k,b.begin()+k+n);hits.push_back(std::move(h));}
+    if(ask<=n-1)break;
+    a+=ask-(n-1);
    }
   }cur=end;
  }
