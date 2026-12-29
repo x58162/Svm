@@ -1754,7 +1754,7 @@ static NTSTATUS PrepareProcessValueSnapshot(
     Context->GuestMemory.GuestPayloadVerified =
         guestCode[0] == 0x48 && guestCode[1] == 0xB8 &&
         RtlCompareMemory(guestCode + 2, &sameGuestVa, sizeof(sameGuestVa)) == sizeof(sameGuestVa) &&
-        guestCode[10] == 0xB9 && guestCode[11] == 0x10 && guestCode[12] == 0x27 &&
+        guestCode[10] == 0xB9 && RtlCompareMemory(guestCode + 11, &guestReadIterationLimit, sizeof(guestReadIterationLimit)) == sizeof(guestReadIterationLimit) &&
         guestCode[15] == 0x31 && guestCode[16] == 0xD2 &&
         guestCode[17] == 0x44 && guestCode[18] == 0x8B && guestCode[19] == 0x00 &&
         guestCode[20] == 0xFF && guestCode[21] == 0xC2 &&
