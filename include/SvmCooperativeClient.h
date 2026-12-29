@@ -84,7 +84,7 @@ inline bool SvmReadGuestShadowU32(
         if (ok)
         {
             ok = output.NptTestPassed != 0 &&
-                output.GuestReadValue == expectedValue &&
+                output.GuestReadValue == replacementValue &&
                 output.ShadowWriteValue == replacementValue &&
                 output.OriginalValue == expectedValue;
             if (!ok)
