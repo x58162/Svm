@@ -3351,13 +3351,15 @@ static NTSTATUS DispatchDeviceControl(
             {
                 // The process MDL is released before the IOCTL result is copied;
                 // report the host-side Original value captured during Guest exit.
+                // Both Guest reads use the same target GVA, which NPT maps to
+                // the Shadow page; therefore both must equal ReplacementValue.
                 const ULONG hostOriginal = nptContext->LastNptOriginalValue;
                 result->GuestReadValue = nptContext->LastGuestOriginalRead;
                 result->ShadowWriteValue = nptContext->LastGuestShadowRead;
                 result->OriginalValue = hostOriginal;
                 result->NptTestPassed =
                     (nptContext->LastGuestOriginalRead ==
-                        nptContext->GuestMemory.TestExpectedValue &&
+                        nptContext->GuestMemory.TestReplacementValue &&
                      nptContext->LastGuestShadowRead ==
                         nptContext->GuestMemory.TestReplacementValue &&
                      hostOriginal == nptContext->GuestMemory.TestExpectedValue) ? 1 : 0;
