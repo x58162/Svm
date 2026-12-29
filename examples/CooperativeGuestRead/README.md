@@ -51,6 +51,17 @@ else
   code that directly reads `gameValue` continues to see the Host original.
 - No ordinary Windows thread is transferred into Guest execution.
 
+## Build the sample
+
+From an x64 Native Tools Command Prompt for Visual Studio, at the repository
+root:
+
+```bat
+cl /nologo /std:c++17 /EHsc /W4 examples\\CooperativeGuestRead\\CooperativeGuestRead.cpp /Fe:examples\\CooperativeGuestRead\\CooperativeGuestRead.exe
+```
+
+Run it while the SVM driver is loaded and its experimental VMRUN path is enabled.
+
 ## Expected observation
 
 With `gameValue == 50` and a requested Shadow value of `999`:
