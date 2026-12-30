@@ -18,7 +18,7 @@
 #include <iomanip>
 #pragma comment(lib, "Comctl32.lib")
 
-enum { C_PROCESS=1001,C_REFRESH,C_ATTACH,C_TYPE,C_VALUE,C_FIRST,C_FILTER,C_NEXT,C_WRITEVAL,C_WRITE,C_NPTTEST,C_NPTVALUE,C_LIST,C_STATUS,C_NPTMAP,C_ADDRESS,C_ADDRSEARCH,C_NPTUNMAP,C_MONITOR,C_NPTSTART,C_NPTSTOP };
+enum { C_PROCESS=1001,C_REFRESH,C_ATTACH,C_TYPE,C_VALUE,C_FIRST,C_FILTER,C_NEXT,C_WRITEVAL,C_WRITE,C_NPTTEST,C_NPTVALUE,C_LIST,C_STATUS,C_NPTMAP,C_ADDRESS,C_ADDRSEARCH,C_NPTUNMAP,C_MONITOR,C_NPTSTART,C_NPTSTOP,C_NPTRUN };
 enum class Kind { U8,I32,I64,F32,F64 };
 enum class Mode { Exact,Changed,Same,Increased,Decreased };
 struct Hit { uintptr_t address; std::vector<unsigned char> old; };
@@ -297,8 +297,14 @@ void MapSelectedPageToNpt(){
   Status(L"讀取選取地址即時值失敗，Win32="+std::to_wstring(GetLastError()));return;
  }
  memcpy(&originalValue,currentBytes,sizeof(originalValue));
+ wchar_t replacementText[128]{};GetWindowTextW(hWrite,replacementText,128);wchar_t* replacementEnd=nullptr;
+ unsigned long replacement=wcstoul(replacementText,&replacementEnd,0);
+ if(replacementEnd==replacementText||*replacementEnd||replacement>0xFFFFFFFFUL){Status(L"替換值格式錯誤");return;}
+ if((selectedAddress&3)!=0){Status(L"Guest 32-bit 測試地址必須 4-byte 對齊；請選擇對齊的掃描結果。");return;}
  SVM_PROCESS_RANGE_REQUEST request{};request.ProcessId=targetPid;
- request.Address=(ULONG64)selectedAddress;request.Length=1;
+ request.Address=(ULONG64)pageBase;request.Length=0x1000;
+ request.TestAddress=(ULONG64)selectedAddress;
+ request.ExpectedValue=originalValue;request.ReplacementValue=(ULONG)replacement;
  HANDLE d=CreateFileW(SVM_USER_DEVICE_PATH,GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
  if(d==INVALID_HANDLE_VALUE){Status(L"無法連接 SvmDriver，Win32="+std::to_wstring(GetLastError()));return;}
  DWORD bytes=0;SVM_STATUS state{};
@@ -322,11 +328,37 @@ void MapSelectedPageToNpt(){
    <<L"；PageBase=0x"<<(unsigned long long)pageBase
    <<L"；Offset=0x"<<(unsigned long long)pageOffset
    <<L"；Original="<<std::dec<<originalValue
-   <<L"；頁面大小=4096 bytes。Guest 映射已建立；尚未改變一般 Windows 執行緒的讀取。";
+   <<L"；ShadowReplacement="<<replacement
+   <<L"；頁面大小=4096 bytes。Guest payload 已準備，按「執行映射 Guest」進行一次驗證；不改變一般 Windows 執行緒。";
   Status(message.str());
  }else{
   Status(L"NPT頁面映射準備失敗，Win32="+std::to_wstring(error));
   if(nptMapOwned){SVM_STATUS ignored{};DeviceIoControl(d,IOCTL_SVM_FREE_VMCB,nullptr,0,&ignored,sizeof(ignored),&bytes,nullptr);nptMapOwned=false;}
+ }
+ CloseHandle(d);
+}
+void RunMappedRangeGuestTest(){
+ if(!nptRangeMapped||!hTarget||targetPid!=nptMappedPid){Status(L"請先映射目前附加程序的單地址 Shadow 頁面");return;}
+ HANDLE d=CreateFileW(SVM_USER_DEVICE_PATH,GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+ if(d==INVALID_HANDLE_VALUE){Status(L"無法連接 SvmDriver，Win32="+std::to_wstring(GetLastError()));return;}
+ DWORD bytes=0;SVM_STATUS result{};
+ BOOL ok=DeviceIoControl(d,IOCTL_SVM_RUN_PROCESS_RANGE_TEST,nullptr,0,&result,sizeof(result),&bytes,nullptr);
+ DWORD error=ok?ERROR_SUCCESS:GetLastError();
+ if(ok&&result.NptTestPassed&&result.GuestReadValue==result.ShadowWriteValue&&result.OriginalValue!=result.GuestReadValue){
+  std::wostringstream message;message<<L"單地址 Guest Shadow PASS：PID "<<nptMappedPid
+   <<L"；GVA=0x"<<std::hex<<(unsigned long long)nptMappedAddress
+   <<L"；Guest Read="<<std::dec<<result.GuestReadValue
+   <<L"；Shadow="<<result.ShadowWriteValue
+   <<L"；Host Original="<<result.OriginalValue
+   <<L"。此為明確 Guest 測試，不代表一般 Windows 執行緒已改道。";
+  Status(message.str());
+ }else{
+  std::wostringstream message;message<<L"映射 Guest 驗證未通過：Win32="<<error
+   <<L" Passed="<<result.NptTestPassed
+   <<L" GuestRead="<<result.GuestReadValue
+   <<L" Shadow="<<result.ShadowWriteValue
+   <<L" HostOriginal="<<result.OriginalValue;
+  Status(message.str());
  }
  CloseHandle(d);
 }
@@ -513,7 +545,7 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   Label(h,L"再次條件",12,88,60);hFilter=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,75,84,125,150,h,(HMENU)C_FILTER,nullptr,nullptr);
   const wchar_t*fs[]={L"精確數值",L"已變更",L"未變更",L"增加",L"減少"};for(auto s:fs)SendMessageW(hFilter,CB_ADDSTRING,0,(LPARAM)s);SendMessageW(hFilter,CB_SETCURSEL,0,0);
   Button(h,L"再次掃描",C_NEXT,210,83,90);Label(h,L"寫入",316,88,38);hWrite=CreateWindowW(L"EDIT",L"999",WS_CHILD|WS_VISIBLE|WS_BORDER,354,84,75,25,h,(HMENU)C_WRITEVAL,nullptr,nullptr);
-  Button(h,L"寫入選取",C_WRITE,438,83,90);Button(h,L"隔離 Guest 測試",C_NPTVALUE,536,83,110);Button(h,L"NPT映射頁",C_NPTMAP,675,10,110);Button(h,L"解除 NPT 映射",C_NPTUNMAP,675,83,110);
+  Button(h,L"寫入選取",C_WRITE,438,83,90);Button(h,L"隔離 Guest 測試",C_NPTVALUE,536,83,110);Button(h,L"NPT映射頁",C_NPTMAP,675,10,110);Button(h,L"解除 NPT 映射",C_NPTUNMAP,675,83,110);Button(h,L"執行映射 Guest",C_NPTRUN,675,120,110);
   Label(h,L"指定地址",12,124,48);hAddress=CreateWindowW(L"EDIT",L"0x",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,64,120,210,25,h,(HMENU)C_ADDRESS,nullptr,nullptr);Button(h,L"查詢地址",C_ADDRSEARCH,284,119,90);hMonitorCheck=CreateWindowW(L"BUTTON",L"監控封包",WS_CHILD|WS_VISIBLE|BS_AUTOCHECKBOX,400,120,100,25,h,(HMENU)C_MONITOR,nullptr,nullptr);Button(h,L"連續 Guest 驗證",C_NPTSTART,510,119,125);Button(h,L"停止",C_NPTSTOP,640,119,65);
   hList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,12,154,760,373,h,(HMENU)C_LIST,nullptr,nullptr);
   ListView_SetExtendedListViewStyle(hList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
@@ -529,7 +561,7 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   if(hStatus)MoveWindow(hStatus,12,statusTop,(std::max)(200,width-24),(std::max)(55,height-statusTop-12),TRUE);
   return 0;
  }
- if(m==WM_COMMAND){switch(LOWORD(w)){case C_NPTSTART:if(!hTarget||ListView_GetNextItem(hList,-1,LVNI_SELECTED)<0){Status(L"請先附加程序並選取 4-byte 目標值");return 0;}if(!nptWorkloadRunning){nptWorkloadRunning=true;Status(L"Guest 連續讀取驗證執行中：單次 VMRUN 內讀取 10,000 次，不會每秒重建 NPT。");RunNptProcessValueTest();nptWorkloadRunning=false;}return 0;case C_NPTSTOP:if(nptWorkloadRunning){Status(L"目前 Guest 驗證正在執行；本次為有限次數工作，不會中斷 VMRUN。");}else{Status(L"目前沒有執行中的 Guest 驗證。");}return 0;case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_NPTTEST:RunNptTest();return 0;case C_NPTVALUE:RunNptProcessValueTest();return 0;case C_NPTMAP:MapSelectedPageToNpt();return 0;case C_NPTUNMAP:UnmapSelectedPageFromNpt();return 0;case C_ADDRSEARCH:SearchAddress();return 0;case C_MONITOR:ToggleMonitor();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
+ if(m==WM_COMMAND){switch(LOWORD(w)){case C_NPTSTART:if(!hTarget||ListView_GetNextItem(hList,-1,LVNI_SELECTED)<0){Status(L"請先附加程序並選取 4-byte 目標值");return 0;}if(!nptWorkloadRunning){nptWorkloadRunning=true;Status(L"Guest 連續讀取驗證執行中：單次 VMRUN 內讀取 10,000 次，不會每秒重建 NPT。");RunNptProcessValueTest();nptWorkloadRunning=false;}return 0;case C_NPTSTOP:if(nptWorkloadRunning){Status(L"目前 Guest 驗證正在執行；本次為有限次數工作，不會中斷 VMRUN。");}else{Status(L"目前沒有執行中的 Guest 驗證。");}return 0;case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_NPTTEST:RunNptTest();return 0;case C_NPTVALUE:RunNptProcessValueTest();return 0;case C_NPTMAP:MapSelectedPageToNpt();return 0;case C_NPTUNMAP:UnmapSelectedPageFromNpt();return 0;case C_NPTRUN:RunMappedRangeGuestTest();return 0;case C_ADDRSEARCH:SearchAddress();return 0;case C_MONITOR:ToggleMonitor();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
  if(m==WM_DESTROY){nptWorkloadRunning=false;ReleaseNptResources();CloseCapture();if(hMonitorWindow)DestroyWindow(hMonitorWindow);if(hTarget)CloseHandle(hTarget);hTarget=nullptr;targetPid=0;PostQuitMessage(0);return 0;}return DefWindowProcW(h,m,w,l);
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
