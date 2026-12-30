@@ -26,7 +26,7 @@ HWND hProc,hType,hValue,hFilter,hWrite,hList,hStatus,hAddress,hMonitorCheck;
 HWND hMonitorWindow=nullptr,hMonitorList=nullptr,hMonitorDetail=nullptr,hMonitorApiFilter=nullptr,hMonitorMin=nullptr,hMonitorMax=nullptr,hMonitorHex=nullptr,hMonitorAscii=nullptr,hMonitorClear=nullptr,hMonitorToggle=nullptr;
 HANDLE hCaptureMapping=nullptr; MLCAP_SHARED* gCapture=nullptr; LONG gMonitorRead=0; std::vector<MLCAP_EVENT> gMonitorEvents;
 HANDLE hTarget=nullptr; DWORD targetPid=0; Kind kind=Kind::I32;
-std::vector<Hit> hits; bool baseline=false; bool nptWorkloadRunning=false; unsigned long nptWorkloadRuns=0; bool nptMapOwned=false; bool nptRangeMapped=false; DWORD nptMappedPid=0; uintptr_t nptMappedAddress=0;
+std::vector<Hit> hits; bool baseline=false; bool nptWorkloadRunning=false; bool nptMapOwned=false; bool nptRangeMapped=false; DWORD nptMappedPid=0; uintptr_t nptMappedAddress=0;
 constexpr size_t MAX_HITS=100000, CHUNK=1<<20;
 
 void CloseCapture();
