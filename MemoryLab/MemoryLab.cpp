@@ -276,8 +276,29 @@ void MapSelectedPageToNpt(){
  if(!hTarget||targetPid==0){Status(L"先附加目標程序");return;}
  int row=ListView_GetNextItem(hList,-1,LVNI_SELECTED);
  if(row<0||(size_t)row>=hits.size()){Status(L"先選取一筆地址結果");return;}
+ const uintptr_t selectedAddress=hits[row].address;
+ const uintptr_t pageBase=selectedAddress&~(uintptr_t)0xFFF;
+ const uintptr_t pageOffset=selectedAddress-pageBase;
+ if(nptRangeMapped){
+  if(nptMappedPid==targetPid&&((nptMappedAddress&~(uintptr_t)0xFFF)==pageBase)){
+   Status(L"此 4 KB 頁面已映射；請先驗證或解除映射，再選擇其他頁面。");
+  }else{
+   Status(L"目前已有一個 NPT 頁面映射；請先解除映射，避免覆蓋資源追蹤狀態。");
+  }
+  return;
+ }
+ if(hits[row].old.size()!=sizeof(ULONG)){
+  Status(L"單地址 Shadow 管理目前要求選取 4-byte 整數結果。");
+  return;
+ }
+ ULONG originalValue=0;
+ unsigned char currentBytes[sizeof(ULONG)]{};
+ if(!Read(selectedAddress,currentBytes,sizeof(currentBytes))){
+  Status(L"讀取選取地址即時值失敗，Win32="+std::to_wstring(GetLastError()));return;
+ }
+ memcpy(&originalValue,currentBytes,sizeof(originalValue));
  SVM_PROCESS_RANGE_REQUEST request{};request.ProcessId=targetPid;
- request.Address=(ULONG64)hits[row].address;request.Length=1;
+ request.Address=(ULONG64)selectedAddress;request.Length=1;
  HANDLE d=CreateFileW(SVM_USER_DEVICE_PATH,GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
  if(d==INVALID_HANDLE_VALUE){Status(L"無法連接 SvmDriver，Win32="+std::to_wstring(GetLastError()));return;}
  DWORD bytes=0;SVM_STATUS state{};
@@ -295,7 +316,14 @@ void MapSelectedPageToNpt(){
  DWORD error=ok?ERROR_SUCCESS:GetLastError();
  if(ok){
   nptRangeMapped=true;nptMappedPid=targetPid;nptMappedAddress=hits[row].address;
-  std::wostringstream message;message<<L"NPT頁面映射已準備：PID "<<targetPid<<L"；地址 0x"<<std::hex<<(unsigned long long)hits[row].address<<L"。這是 Guest 影子映射準備，尚未改變遊戲執行緒的讀取。";
+  std::wostringstream message;
+  message<<L"單地址 Shadow 頁面已準備：PID "<<targetPid
+   <<L"；GVA=0x"<<std::hex<<(unsigned long long)selectedAddress
+   <<L"；PageBase=0x"<<(unsigned long long)pageBase
+   <<L"；Offset=0x"<<(unsigned long long)pageOffset
+   <<L"；Original="<<std::dec<<originalValue
+   <<L"；頁面大小=4096 bytes。Guest 映射已建立；尚未改變一般 Windows 執行緒的讀取。";
+  Status(message.str());
   Status(message.str());
  }else{
   Status(L"NPT頁面映射準備失敗，Win32="+std::to_wstring(error));
