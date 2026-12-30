@@ -324,7 +324,6 @@ void MapSelectedPageToNpt(){
    <<L"；Original="<<std::dec<<originalValue
    <<L"；頁面大小=4096 bytes。Guest 映射已建立；尚未改變一般 Windows 執行緒的讀取。";
   Status(message.str());
-  Status(message.str());
  }else{
   Status(L"NPT頁面映射準備失敗，Win32="+std::to_wstring(error));
   if(nptMapOwned){SVM_STATUS ignored{};DeviceIoControl(d,IOCTL_SVM_FREE_VMCB,nullptr,0,&ignored,sizeof(ignored),&bytes,nullptr);nptMapOwned=false;}
