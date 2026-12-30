@@ -890,9 +890,8 @@ SvmVmrunPreflight(
     }
     else if (Context->DualReadTestEnabled)
     {
-        // Validate the exact dual-read payload staged by PrepareProcessValueSnapshot.
-        // The Guest reads the pinned Original and private Shadow aliases, then
-        // stores both results in the already mapped Guest stack page.
+        // Validate the bounded same-GVA Guest read loop staged by PrepareProcessValueSnapshot.
+        // The payload performs a finite 10,000-read loop and records its count and last value.
         if (Context->TargetPageMdl == nullptr ||
             Context->TargetPageSystemVa == nullptr ||
             Context->GuestMemory.TestOriginalPage == nullptr ||
@@ -900,41 +899,34 @@ SvmVmrunPreflight(
             Context->LastNptValueOffset > (SVM_GUEST_PAGE_SIZE - sizeof(ULONG)))
             return STATUS_INVALID_DEVICE_STATE;
 
+        static const ULONG expectedGuestReadIterationLimit = 10000;
+        static const ULONG64 expectedGuestReadCountGva = 0x401100;
+        static const ULONG64 expectedGuestReadLastValueGva = 0x401104;
         UCHAR expectedDualPayload[] = {
             0x48, 0xB8, 0,0,0,0,0,0,0,0, // mov rax, same Guest GVA
-            0x8B, 0x08,                   // mov ecx, [rax]
-            0x48, 0xB8, 0x00,0x11,0x40,0x00,0,0,0,0, // mov rax, 0x401100
-            0x89, 0x08,                   // mov [rax], ecx
-            0x48, 0xB8, 0,0,0,0,0,0,0,0, // shadow read #1
-            0x8B, 0x10,
+            0xB9, 0x10,0x27,0x00,0x00,   // mov ecx, 10000
+            0x31, 0xD2,                   // xor edx, edx
+            0x44, 0x8B, 0x00,             // loop: mov r8d, [rax]
+            0xFF, 0xC2,                   // inc edx
+            0xFF, 0xC9,                   // dec ecx
+            0x75, 0xF7,                   // jnz loop
+            0x48, 0xB8, 0x00,0x11,0x40,0x00,0,0,0,0,
+            0x89, 0x10,                   // store count
             0x48, 0xB8, 0x04,0x11,0x40,0x00,0,0,0,0,
-            0x89, 0x10,
-            0x48, 0xB8, 0,0,0,0,0,0,0,0, // shadow read #2
-            0x8B, 0x10,
-            0x48, 0xB8, 0x08,0x11,0x40,0x00,0,0,0,0,
-            0x89, 0x10,
-            0x48, 0xB8, 0,0,0,0,0,0,0,0, // shadow read #3
-            0x8B, 0x10,
-            0x48, 0xB8, 0x0C,0x11,0x40,0x00,0,0,0,0,
-            0x89, 0x10,
+            0x44, 0x89, 0x00,             // store last read
             0xB8, 0x53, 0x56, 0x4D, 0x31,
-            0x0F, 0x01, 0xD9,
-            0xF4
+            0x0F, 0x01, 0xD9,             // VMMCALL
+            0xF4                          // HLT
         };
-        // PrepareProcessValueSnapshot patches all four MOV RAX immediates
-        // with the caller-selected process VA. The Guest page tables map that
-        // same numeric GVA to the Shadow-backed GPA, so preflight must validate
-        // the exact process VA rather than the obsolete 0x40000000/0x40001000
-        // fixture aliases.
         const ULONG64 expectedGuestGva = Context->TargetProcessAddress;
         RtlCopyMemory(expectedDualPayload + 2,
             &expectedGuestGva, sizeof(expectedGuestGva));
-        RtlCopyMemory(expectedDualPayload + 26,
-            &expectedGuestGva, sizeof(expectedGuestGva));
-        RtlCopyMemory(expectedDualPayload + 50,
-            &expectedGuestGva, sizeof(expectedGuestGva));
-        RtlCopyMemory(expectedDualPayload + 74,
-            &expectedGuestGva, sizeof(expectedGuestGva));
+        RtlCopyMemory(expectedDualPayload + 11,
+            &expectedGuestReadIterationLimit, sizeof(expectedGuestReadIterationLimit));
+        RtlCopyMemory(expectedDualPayload + 28,
+            &expectedGuestReadCountGva, sizeof(expectedGuestReadCountGva));
+        RtlCopyMemory(expectedDualPayload + 40,
+            &expectedGuestReadLastValueGva, sizeof(expectedGuestReadLastValueGva));
 
         const SIZE_T dualPayloadMatch = RtlCompareMemory(
             Context->GuestMemory.CodePage,
