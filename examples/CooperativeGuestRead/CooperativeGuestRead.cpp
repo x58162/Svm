@@ -1,5 +1,6 @@
 #include <Windows.h>
 #include <cstdio>
+#include <cwchar>
 #include "../../include/SvmCooperativeClient.h"
 
 int wmain()
