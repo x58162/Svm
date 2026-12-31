@@ -19,8 +19,15 @@ int wmain()
     }
 
     std::wprintf(
-        L"PID=%lu HostOriginal=%lu GuestShadow=%lu LocalValue=%lu\n",
+        L"PID=%lu CallerTID=%lu CPU=G%u:N%u->G%u:N%u QPCticks=%llu "
+        L"HostOriginal=%lu GuestShadow=%lu LocalValue=%lu\n",
         view.ProcessId,
+        view.CallerThreadId,
+        view.StartProcessorGroup,
+        static_cast<unsigned>(view.StartProcessorNumber),
+        view.EndProcessorGroup,
+        static_cast<unsigned>(view.EndProcessorNumber),
+        static_cast<unsigned long long>(view.ElapsedQpcTicks),
         view.HostOriginalValue,
         view.GuestShadowValue,
         targetValue);
