@@ -417,7 +417,8 @@ void MapSelectedPageToNpt(){
 }
 constexpr UINT WM_GUEST_JOB_COMPLETE = WM_APP + 0x51;
 struct GUEST_JOB_RESULT {
- DWORD ProcessId; uintptr_t Address; HWND Window; DWORD Win32Error; BOOL Passed; SVM_STATUS DriverResult;
+ DWORD ProcessId; uintptr_t Address; HWND Window; DWORD Win32Error; BOOL Passed; BOOL GuestPassed;
+ BOOL HostReadValid; ULONG HostReadAfter; SVM_STATUS DriverResult;
  DWORD WorkerTid; WORD StartGroup; BYTE StartProcessor; WORD EndGroup; BYTE EndProcessor;
  ULONGLONG StartTick; ULONGLONG EndTick;
 };
@@ -436,7 +437,9 @@ DWORD WINAPI GuestJobThreadProc(LPVOID parameter) {
   DWORD bytes = 0;
   BOOL ok = DeviceIoControl(d, IOCTL_SVM_RUN_PROCESS_RANGE_TEST, nullptr, 0, &job->DriverResult, sizeof(job->DriverResult), &bytes, nullptr);
   job->Win32Error = ok ? ERROR_SUCCESS : GetLastError();
-  job->Passed = ok && job->DriverResult.NptTestPassed && job->DriverResult.GuestReadValue == job->DriverResult.ShadowWriteValue && job->DriverResult.OriginalValue != job->DriverResult.GuestReadValue;
+  job->GuestPassed = ok && job->DriverResult.NptTestPassed &&
+   job->DriverResult.GuestReadValue == job->DriverResult.ShadowWriteValue &&
+   job->DriverResult.OriginalValue != job->DriverResult.GuestReadValue;
   CloseHandle(d);
  }
  job->EndTick = GetTickCount64();
@@ -653,16 +656,32 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
  if(m==WM_GUEST_JOB_COMPLETE){
   auto* job = reinterpret_cast<GUEST_JOB_RESULT*>(l);
   if(job){
+   // Independently read the target process after Guest execution. This verifies
+   // that the Guest shadow operation did not write the replacement back to Host.
+   SIZE_T hostBytes = 0;
+   job->HostReadValid = hTarget != nullptr &&
+    ReadProcessMemory(hTarget, reinterpret_cast<LPCVOID>(job->Address),
+     &job->HostReadAfter, sizeof(job->HostReadAfter), &hostBytes) &&
+    hostBytes == sizeof(job->HostReadAfter);
+   job->Passed = job->GuestPassed && job->HostReadValid &&
+    job->HostReadAfter == job->DriverResult.OriginalValue;
    std::wostringstream message;
    if(job->Passed){
-    message<<L"Guest 工作 PASS：PID "<<job->ProcessId<<L"；GVA=0x"<<std::hex<<(unsigned long long)job->Address<<std::dec
-     <<L"；Worker TID="<<job->WorkerTid<<L"；CPU G"<<job->StartGroup<<L":N"<<(unsigned)job->StartProcessor
+    message<<L"雙視圖驗證 PASS：PID "<<job->ProcessId<<L"；GVA=0x"<<std::hex<<(unsigned long long)job->Address<<std::dec
+     <<L"；Guest Read="<<job->DriverResult.GuestReadValue<<L"；Guest Shadow="<<job->DriverResult.ShadowWriteValue
+     <<L"；Host Original(before)="<<job->DriverResult.OriginalValue
+     <<L"；Host Read(after)="<<job->HostReadAfter<<L"。Guest 視圖與 Host 原始記憶體分離，未回寫。"
+     <<L" Worker TID="<<job->WorkerTid<<L"；CPU G"<<job->StartGroup<<L":N"<<(unsigned)job->StartProcessor
      <<L" -> G"<<job->EndGroup<<L":N"<<(unsigned)job->EndProcessor
-     <<L"；耗時="<<(job->EndTick-job->StartTick)<<L" ms"
-     <<L"；Guest Read="<<job->DriverResult.GuestReadValue<<L"；Shadow="<<job->DriverResult.ShadowWriteValue
-     <<L"；Host Original="<<job->DriverResult.OriginalValue<<L"。這是 MemoryLab 專用工作執行緒，不是目標 TID。";
+     <<L"；耗時="<<(job->EndTick-job->StartTick)<<L" ms。";
    } else {
-    message<<L"Guest 工作未通過：Win32="<<job->Win32Error<<L" Passed="<<job->DriverResult.NptTestPassed<<L" GuestRead="<<job->DriverResult.GuestReadValue<<L" Shadow="<<job->DriverResult.ShadowWriteValue<<L" HostOriginal="<<job->DriverResult.OriginalValue;
+    message<<L"雙視圖驗證未通過：Win32="<<job->Win32Error
+     <<L" GuestPassed="<<job->GuestPassed
+     <<L" GuestRead="<<job->DriverResult.GuestReadValue
+     <<L" Shadow="<<job->DriverResult.ShadowWriteValue
+     <<L" HostOriginal(before)="<<job->DriverResult.OriginalValue;
+    if(job->HostReadValid) message<<L" HostRead(after)="<<job->HostReadAfter;
+    else message<<L" HostRead(after)=讀取失敗";
    }
    Status(message.str()); delete job;
   }
