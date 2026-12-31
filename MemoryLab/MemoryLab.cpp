@@ -386,11 +386,20 @@ void MapSelectedPageToNpt(){
  CloseHandle(d);
 }
 constexpr UINT WM_GUEST_JOB_COMPLETE = WM_APP + 0x51;
-struct GUEST_JOB_RESULT { DWORD ProcessId; uintptr_t Address; HWND Window; DWORD Win32Error; BOOL Passed; SVM_STATUS DriverResult; };
+struct GUEST_JOB_RESULT {
+ DWORD ProcessId; uintptr_t Address; HWND Window; DWORD Win32Error; BOOL Passed; SVM_STATUS DriverResult;
+ DWORD WorkerTid; WORD StartGroup; BYTE StartProcessor; WORD EndGroup; BYTE EndProcessor;
+ ULONGLONG StartTick; ULONGLONG EndTick;
+};
 volatile LONG gGuestJobRunning = 0;
 
 DWORD WINAPI GuestJobThreadProc(LPVOID parameter) {
  auto* job = static_cast<GUEST_JOB_RESULT*>(parameter);
+ job->WorkerTid = GetCurrentThreadId();
+ PROCESSOR_NUMBER cpu{};
+ GetCurrentProcessorNumberEx(&cpu);
+ job->StartGroup = cpu.Group; job->StartProcessor = cpu.Number;
+ job->StartTick = GetTickCount64();
  HANDLE d = CreateFileW(SVM_USER_DEVICE_PATH, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
  if (d == INVALID_HANDLE_VALUE) job->Win32Error = GetLastError();
  else {
@@ -400,6 +409,9 @@ DWORD WINAPI GuestJobThreadProc(LPVOID parameter) {
   job->Passed = ok && job->DriverResult.NptTestPassed && job->DriverResult.GuestReadValue == job->DriverResult.ShadowWriteValue && job->DriverResult.OriginalValue != job->DriverResult.GuestReadValue;
   CloseHandle(d);
  }
+ job->EndTick = GetTickCount64();
+ GetCurrentProcessorNumberEx(&cpu);
+ job->EndGroup = cpu.Group; job->EndProcessor = cpu.Number;
  PostMessageW(job->Window, WM_GUEST_JOB_COMPLETE, 0, reinterpret_cast<LPARAM>(job));
  return 0;
 }
@@ -612,7 +624,12 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   if(job){
    std::wostringstream message;
    if(job->Passed){
-    message<<L"Guest 工作 PASS：PID "<<job->ProcessId<<L"；GVA=0x"<<std::hex<<(unsigned long long)job->Address<<L"；Guest Read="<<std::dec<<job->DriverResult.GuestReadValue<<L"；Shadow="<<job->DriverResult.ShadowWriteValue<<L"；Host Original="<<job->DriverResult.OriginalValue<<L"。目標程序原生執行緒未被改道。";
+    message<<L"Guest 工作 PASS：PID "<<job->ProcessId<<L"；GVA=0x"<<std::hex<<(unsigned long long)job->Address<<std::dec
+     <<L"；Worker TID="<<job->WorkerTid<<L"；CPU G"<<job->StartGroup<<L":N"<<(unsigned)job->StartProcessor
+     <<L" -> G"<<job->EndGroup<<L":N"<<(unsigned)job->EndProcessor
+     <<L"；耗時="<<(job->EndTick-job->StartTick)<<L" ms"
+     <<L"；Guest Read="<<job->DriverResult.GuestReadValue<<L"；Shadow="<<job->DriverResult.ShadowWriteValue
+     <<L"；Host Original="<<job->DriverResult.OriginalValue<<L"。這是 MemoryLab 專用工作執行緒，不是目標 TID。";
    } else {
     message<<L"Guest 工作未通過：Win32="<<job->Win32Error<<L" Passed="<<job->DriverResult.NptTestPassed<<L" GuestRead="<<job->DriverResult.GuestReadValue<<L" Shadow="<<job->DriverResult.ShadowWriteValue<<L" HostOriginal="<<job->DriverResult.OriginalValue;
    }
