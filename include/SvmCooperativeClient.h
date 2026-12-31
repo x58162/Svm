@@ -14,6 +14,12 @@ struct SVM_COOPERATIVE_READ_RESULT
     ULONG ProcessId;
     ULONG HostOriginalValue;
     ULONG GuestShadowValue;
+    ULONG CallerThreadId;
+    WORD StartProcessorGroup;
+    BYTE StartProcessorNumber;
+    WORD EndProcessorGroup;
+    BYTE EndProcessorNumber;
+    ULONGLONG ElapsedQpcTicks;
 };
 
 inline bool SvmReadGuestShadowU32(
@@ -33,8 +39,15 @@ inline bool SvmReadGuestShadowU32(
     }
 
     // Read the caller-owned value before asking the driver to snapshot it.
+    // Capture the calling target thread. This is cooperative participation:
+    // the target thread itself invokes this helper at a chosen point in its logic.
     const ULONG expectedValue = *source;
     const DWORD processId = GetCurrentProcessId();
+    const DWORD callerThreadId = GetCurrentThreadId();
+    PROCESSOR_NUMBER startProcessor{}, endProcessor{};
+    GetCurrentProcessorNumberEx(&startProcessor);
+    LARGE_INTEGER startQpc{}, endQpc{};
+    QueryPerformanceCounter(&startQpc);
 
     HANDLE device = CreateFileW(
         SVM_USER_DEVICE_PATH,
@@ -94,6 +107,15 @@ inline bool SvmReadGuestShadowU32(
                 result->ProcessId = processId;
                 result->HostOriginalValue = output.OriginalValue;
                 result->GuestShadowValue = output.ShadowWriteValue;
+                result->CallerThreadId = callerThreadId;
+                result->StartProcessorGroup = startProcessor.Group;
+                result->StartProcessorNumber = startProcessor.Number;
+                GetCurrentProcessorNumberEx(&endProcessor);
+                result->EndProcessorGroup = endProcessor.Group;
+                result->EndProcessorNumber = endProcessor.Number;
+                QueryPerformanceCounter(&endQpc);
+                result->ElapsedQpcTicks = static_cast<ULONGLONG>(
+                    endQpc.QuadPart - startQpc.QuadPart);
             }
         }
     }
