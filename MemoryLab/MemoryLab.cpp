@@ -103,19 +103,46 @@ void ListTargetThreads(){
  HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
  if(snapshot==INVALID_HANDLE_VALUE){Status(L"建立執行緒快照失敗，Win32="+std::to_wstring(GetLastError()));return;}
  THREADENTRY32 entry{};entry.dwSize=sizeof(entry);
- std::wostringstream out;out<<L"目標 PID "<<targetPid<<L" 執行緒清單：";
- DWORD count=0;bool more=Thread32First(snapshot,&entry)!=FALSE;
+ std::wostringstream out;out<<L"PID "<<targetPid<<L" 唯讀執行緒檢查：";
+ DWORD count=0,opened=0,alive=0;bool more=Thread32First(snapshot,&entry)!=FALSE;
  while(more){
   if(entry.th32OwnerProcessID==targetPid){
-   if(count<24)out<<L"\r\nTID="<<entry.th32ThreadID<<L" BasePriority="<<entry.tpBasePri;
    ++count;
+   if(count<=24){
+    out<<L"\r\nTID="<<entry.th32ThreadID<<L" BasePriority="<<entry.tpBasePri;
+    HANDLE thread=OpenThread(THREAD_QUERY_LIMITED_INFORMATION,FALSE,entry.th32ThreadID);
+    if(!thread){out<<L" OpenThreadError="<<GetLastError();}
+    else{
+     ++opened;DWORD exitCode=0;
+     if(GetExitCodeThread(thread,&exitCode)){
+      if(exitCode==STILL_ACTIVE){++alive;out<<L" State=RUNNING";}
+      else out<<L" State=EXITED ExitCode="<<exitCode;
+     }else out<<L" ExitQueryError="<<GetLastError();
+     FILETIME created{},exited{},kernel{},user{};
+     if(GetThreadTimes(thread,&created,&exited,&kernel,&user)){
+      ULARGE_INTEGER k{},u{};k.LowPart=kernel.dwLowDateTime;k.HighPart=kernel.dwHighDateTime;
+      u.LowPart=user.dwLowDateTime;u.HighPart=user.dwHighDateTime;
+      out<<L" Kernel100ns="<<k.QuadPart<<L" User100ns="<<u.QuadPart;
+     }else out<<L" TimesError="<<GetLastError();
+     GROUP_AFFINITY affinity{};
+     if(GetThreadGroupAffinity(thread,&affinity)){
+      out<<L" Group="<<affinity.Group<<L" AffinityMask=0x"<<std::hex<<affinity.Mask<<std::dec;
+     }else out<<L" AffinityError="<<GetLastError();
+     PROCESSOR_NUMBER ideal{};
+     if(GetThreadIdealProcessorEx(thread,&ideal)){
+      out<<L" IdealCPU=G"<<ideal.Group<<L":N"<<(unsigned)ideal.Number;
+     }else out<<L" IdealCPU=Unavailable("<<GetLastError()<<L")";
+     CloseHandle(thread);
+    }
+   }
   }
   entry.dwSize=sizeof(entry);more=Thread32Next(snapshot,&entry)!=FALSE;
  }
  CloseHandle(snapshot);
- if(count==0)out<<L"\r\n（目前沒有列舉到執行緒；程序可能已結束）";
+ if(count==0)out<<L"\r\n（沒有列舉到執行緒；程序可能已結束）";
  else if(count>24)out<<L"\r\n…另有 "<<(count-24)<<L" 條未展開";
- out<<L"\r\n總數："<<count<<L"。此操作僅列舉，不會暫停或修改執行緒。";
+ out<<L"\r\n總數="<<count<<L" Opened="<<opened<<L" Running="<<alive;
+ out<<L"\r\n僅查詢存活狀態、CPU 群組/允許遮罩與理想 CPU；未暫停、未修改執行緒。";
  Status(out.str());
 }
 void Attach(){
@@ -571,7 +598,7 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   Label(h,L"再次條件",12,88,60);hFilter=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,75,84,125,150,h,(HMENU)C_FILTER,nullptr,nullptr);
   const wchar_t*fs[]={L"精確數值",L"已變更",L"未變更",L"增加",L"減少"};for(auto s:fs)SendMessageW(hFilter,CB_ADDSTRING,0,(LPARAM)s);SendMessageW(hFilter,CB_SETCURSEL,0,0);
   Button(h,L"再次掃描",C_NEXT,210,83,90);Label(h,L"寫入",316,88,38);hWrite=CreateWindowW(L"EDIT",L"999",WS_CHILD|WS_VISIBLE|WS_BORDER,354,84,75,25,h,(HMENU)C_WRITEVAL,nullptr,nullptr);
-  Button(h,L"寫入選取",C_WRITE,438,83,90);Button(h,L"隔離 Guest 測試",C_NPTVALUE,536,83,110);Button(h,L"NPT映射頁",C_NPTMAP,675,10,110);Button(h,L"解除 NPT 映射",C_NPTUNMAP,675,83,110);Button(h,L"列出執行緒",C_THREADS,675,47,110);Button(h,L"提交 Guest 工作",C_NPTRUN,675,120,110);
+  Button(h,L"寫入選取",C_WRITE,438,83,90);Button(h,L"隔離 Guest 測試",C_NPTVALUE,536,83,110);Button(h,L"NPT映射頁",C_NPTMAP,675,10,110);Button(h,L"解除 NPT 映射",C_NPTUNMAP,675,83,110);Button(h,L"檢查執行緒",C_THREADS,675,47,110);Button(h,L"提交 Guest 工作",C_NPTRUN,675,120,110);
   Label(h,L"指定地址",12,124,48);hAddress=CreateWindowW(L"EDIT",L"0x",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,64,120,210,25,h,(HMENU)C_ADDRESS,nullptr,nullptr);Button(h,L"查詢地址",C_ADDRSEARCH,284,119,90);hMonitorCheck=CreateWindowW(L"BUTTON",L"監控封包",WS_CHILD|WS_VISIBLE|BS_AUTOCHECKBOX,400,120,100,25,h,(HMENU)C_MONITOR,nullptr,nullptr);Button(h,L"連續 Guest 驗證",C_NPTSTART,510,119,125);Button(h,L"停止",C_NPTSTOP,640,119,65);
   hList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,12,154,760,373,h,(HMENU)C_LIST,nullptr,nullptr);
   ListView_SetExtendedListViewStyle(hList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
