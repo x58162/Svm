@@ -47,9 +47,13 @@ else
   It is a correctness/participation proof, not a per-frame performance path.
 - The driver must be built with its experimental VMRUN path enabled and its
   existing preflight checks must pass.
+- The helper records the calling target thread ID, CPU group/number before
+  and after the synchronous request, and elapsed QPC ticks. This identifies
+  which cooperative caller submitted the request; it does not claim that the
+  whole Windows thread was transferred into Guest execution.
 - This API changes only the value explicitly returned to the caller. Other
   code that directly reads `gameValue` continues to see the Host original.
-- No ordinary Windows thread is transferred into Guest execution.
+- No ordinary Windows thread is transparently transferred into Guest execution.
 
 ## Build the sample
 
