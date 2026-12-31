@@ -19,7 +19,7 @@
 #include <iomanip>
 #pragma comment(lib, "Comctl32.lib")
 
-enum { C_PROCESS=1001,C_REFRESH,C_ATTACH,C_TYPE,C_VALUE,C_FIRST,C_FILTER,C_NEXT,C_WRITEVAL,C_WRITE,C_NPTTEST,C_NPTVALUE,C_LIST,C_STATUS,C_NPTMAP,C_ADDRESS,C_ADDRSEARCH,C_NPTUNMAP,C_MONITOR,C_NPTSTART,C_NPTSTOP,C_NPTRUN };
+enum { C_PROCESS=1001,C_REFRESH,C_ATTACH,C_TYPE,C_VALUE,C_FIRST,C_FILTER,C_NEXT,C_WRITEVAL,C_WRITE,C_NPTTEST,C_NPTVALUE,C_LIST,C_STATUS,C_NPTMAP,C_ADDRESS,C_ADDRSEARCH,C_NPTUNMAP,C_MONITOR,C_NPTSTART,C_NPTSTOP,C_NPTRUN,C_THREADS };
 enum class Kind { U8,I32,I64,F32,F64 };
 enum class Mode { Exact,Changed,Same,Increased,Decreased };
 struct Hit { uintptr_t address; std::vector<unsigned char> old; };
@@ -97,6 +97,26 @@ void Refresh(){
  }while(Process32NextW(s,&p));
  CloseHandle(s);if(SendMessageW(hProc,CB_GETCOUNT,0,0)>0)SendMessageW(hProc,CB_SETCURSEL,0,0);
  Status(L"選擇你自己的測試程序，再按「附加」");
+}
+void ListTargetThreads(){
+ if(!targetPid){Status(L"請先附加目標程序");return;}
+ HANDLE snapshot=CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD,0);
+ if(snapshot==INVALID_HANDLE_VALUE){Status(L"建立執行緒快照失敗，Win32="+std::to_wstring(GetLastError()));return;}
+ THREADENTRY32 entry{};entry.dwSize=sizeof(entry);
+ std::wostringstream out;out<<L"目標 PID "<<targetPid<<L" 執行緒清單：";
+ DWORD count=0;bool more=Thread32First(snapshot,&entry)!=FALSE;
+ while(more){
+  if(entry.th32OwnerProcessID==targetPid){
+   if(count<24)out<<L"\r\nTID="<<entry.th32ThreadID<<L" BasePriority="<<entry.tpBasePri;
+   ++count;
+  }
+  entry.dwSize=sizeof(entry);more=Thread32Next(snapshot,&entry)!=FALSE;
+ }
+ CloseHandle(snapshot);
+ if(count==0)out<<L"\r\n（目前沒有列舉到執行緒；程序可能已結束）";
+ else if(count>24)out<<L"\r\n…另有 "<<(count-24)<<L" 條未展開";
+ out<<L"\r\n總數："<<count<<L"。此操作僅列舉，不會暫停或修改執行緒。";
+ Status(out.str());
 }
 void Attach(){
  int i=(int)SendMessageW(hProc,CB_GETCURSEL,0,0);if(i<0){Status(L"先選程序");return;}
@@ -551,7 +571,7 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   Label(h,L"再次條件",12,88,60);hFilter=CreateWindowW(L"COMBOBOX",L"",WS_CHILD|WS_VISIBLE|CBS_DROPDOWNLIST,75,84,125,150,h,(HMENU)C_FILTER,nullptr,nullptr);
   const wchar_t*fs[]={L"精確數值",L"已變更",L"未變更",L"增加",L"減少"};for(auto s:fs)SendMessageW(hFilter,CB_ADDSTRING,0,(LPARAM)s);SendMessageW(hFilter,CB_SETCURSEL,0,0);
   Button(h,L"再次掃描",C_NEXT,210,83,90);Label(h,L"寫入",316,88,38);hWrite=CreateWindowW(L"EDIT",L"999",WS_CHILD|WS_VISIBLE|WS_BORDER,354,84,75,25,h,(HMENU)C_WRITEVAL,nullptr,nullptr);
-  Button(h,L"寫入選取",C_WRITE,438,83,90);Button(h,L"隔離 Guest 測試",C_NPTVALUE,536,83,110);Button(h,L"NPT映射頁",C_NPTMAP,675,10,110);Button(h,L"解除 NPT 映射",C_NPTUNMAP,675,83,110);Button(h,L"提交 Guest 工作",C_NPTRUN,675,120,110);
+  Button(h,L"寫入選取",C_WRITE,438,83,90);Button(h,L"隔離 Guest 測試",C_NPTVALUE,536,83,110);Button(h,L"NPT映射頁",C_NPTMAP,675,10,110);Button(h,L"解除 NPT 映射",C_NPTUNMAP,675,83,110);Button(h,L"列出執行緒",C_THREADS,675,47,110);Button(h,L"提交 Guest 工作",C_NPTRUN,675,120,110);
   Label(h,L"指定地址",12,124,48);hAddress=CreateWindowW(L"EDIT",L"0x",WS_CHILD|WS_VISIBLE|WS_BORDER|ES_AUTOHSCROLL,64,120,210,25,h,(HMENU)C_ADDRESS,nullptr,nullptr);Button(h,L"查詢地址",C_ADDRSEARCH,284,119,90);hMonitorCheck=CreateWindowW(L"BUTTON",L"監控封包",WS_CHILD|WS_VISIBLE|BS_AUTOCHECKBOX,400,120,100,25,h,(HMENU)C_MONITOR,nullptr,nullptr);Button(h,L"連續 Guest 驗證",C_NPTSTART,510,119,125);Button(h,L"停止",C_NPTSTOP,640,119,65);
   hList=CreateWindowW(WC_LISTVIEWW,L"",WS_CHILD|WS_VISIBLE|WS_BORDER|LVS_REPORT|LVS_SINGLESEL|LVS_SHOWSELALWAYS,12,154,760,373,h,(HMENU)C_LIST,nullptr,nullptr);
   ListView_SetExtendedListViewStyle(hList,LVS_EX_FULLROWSELECT|LVS_EX_GRIDLINES);
@@ -581,7 +601,7 @@ LRESULT CALLBACK Proc(HWND h,UINT m,WPARAM w,LPARAM l){
   if(hStatus)MoveWindow(hStatus,12,statusTop,(std::max)(200,width-24),(std::max)(55,height-statusTop-12),TRUE);
   return 0;
  }
- if(m==WM_COMMAND){if(InterlockedCompareExchange(&gGuestJobRunning,0,0)!=0 && (LOWORD(w)==C_ATTACH || LOWORD(w)==C_REFRESH || LOWORD(w)==C_NPTMAP || LOWORD(w)==C_NPTUNMAP || LOWORD(w)==C_NPTRUN)){Status(L"Guest 工作執行中，請等候完成後再變更目標或 NPT 映射。");return 0;}switch(LOWORD(w)){case C_NPTSTART:if(!hTarget||ListView_GetNextItem(hList,-1,LVNI_SELECTED)<0){Status(L"請先附加程序並選取 4-byte 目標值");return 0;}if(!nptWorkloadRunning){nptWorkloadRunning=true;Status(L"Guest 連續讀取驗證執行中：單次 VMRUN 內讀取 10,000 次，不會每秒重建 NPT。");RunNptProcessValueTest();nptWorkloadRunning=false;}return 0;case C_NPTSTOP:if(nptWorkloadRunning){Status(L"目前 Guest 驗證正在執行；本次為有限次數工作，不會中斷 VMRUN。");}else{Status(L"目前沒有執行中的 Guest 驗證。");}return 0;case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_NPTTEST:RunNptTest();return 0;case C_NPTVALUE:RunNptProcessValueTest();return 0;case C_NPTMAP:MapSelectedPageToNpt();return 0;case C_NPTUNMAP:UnmapSelectedPageFromNpt();return 0;case C_NPTRUN:StartMappedRangeGuestTest(h);return 0;case C_ADDRSEARCH:SearchAddress();return 0;case C_MONITOR:ToggleMonitor();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
+ if(m==WM_COMMAND){if(InterlockedCompareExchange(&gGuestJobRunning,0,0)!=0 && (LOWORD(w)==C_ATTACH || LOWORD(w)==C_REFRESH || LOWORD(w)==C_NPTMAP || LOWORD(w)==C_NPTUNMAP || LOWORD(w)==C_NPTRUN)){Status(L"Guest 工作執行中，請等候完成後再變更目標或 NPT 映射。");return 0;}switch(LOWORD(w)){case C_NPTSTART:if(!hTarget||ListView_GetNextItem(hList,-1,LVNI_SELECTED)<0){Status(L"請先附加程序並選取 4-byte 目標值");return 0;}if(!nptWorkloadRunning){nptWorkloadRunning=true;Status(L"Guest 連續讀取驗證執行中：單次 VMRUN 內讀取 10,000 次，不會每秒重建 NPT。");RunNptProcessValueTest();nptWorkloadRunning=false;}return 0;case C_NPTSTOP:if(nptWorkloadRunning){Status(L"目前 Guest 驗證正在執行；本次為有限次數工作，不會中斷 VMRUN。");}else{Status(L"目前沒有執行中的 Guest 驗證。");}return 0;case C_REFRESH:Refresh();return 0;case C_ATTACH:Attach();return 0;case C_FIRST:FirstScan();return 0;case C_NEXT:NextScan();return 0;case C_WRITE:WriteHit();return 0;case C_NPTTEST:RunNptTest();return 0;case C_NPTVALUE:RunNptProcessValueTest();return 0;case C_NPTMAP:MapSelectedPageToNpt();return 0;case C_NPTUNMAP:UnmapSelectedPageFromNpt();return 0;case C_THREADS:ListTargetThreads();return 0;case C_NPTRUN:StartMappedRangeGuestTest(h);return 0;case C_ADDRSEARCH:SearchAddress();return 0;case C_MONITOR:ToggleMonitor();return 0;case C_TYPE:if(HIWORD(w)==CBN_SELCHANGE){hits.clear();baseline=false;ListView_DeleteAllItems(hList);}return 0;}}
  if(m==WM_DESTROY){nptWorkloadRunning=false;ReleaseNptResources();CloseCapture();if(hMonitorWindow)DestroyWindow(hMonitorWindow);if(hTarget)CloseHandle(hTarget);hTarget=nullptr;targetPid=0;PostQuitMessage(0);return 0;}return DefWindowProcW(h,m,w,l);
 }
 int WINAPI wWinMain(HINSTANCE inst,HINSTANCE,PWSTR,int show){
