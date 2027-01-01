@@ -2132,6 +2132,66 @@ static NTSTATUS PrepareProcessRangeSnapshot(
 #endif
 }
 
+
+// Apply a single explicit 32-bit value to the already-mapped private Shadow page.
+// The original process page is only sampled and is never written by this path.
+static NTSTATUS WriteMappedShadowValue(
+    _In_ const SVM_SHADOW_WRITE_REQUEST* Request,
+    _Inout_ PSVM_PROCESSOR_CONTEXT Context
+    )
+{
+    if (Request == nullptr || Context == nullptr ||
+        Request->ProcessId == 0 ||
+        Context->TargetProcessId != Request->ProcessId ||
+        Context->TargetRangeMdl == nullptr ||
+        Context->TargetRangeSystemVa == nullptr ||
+        !Context->RangeTestEnabled ||
+        Request->Address != Context->RangeTestAddress ||
+        Request->Address < Context->TargetRangeBaseVa ||
+        (Request->Address & (sizeof(ULONG) - 1)) != 0)
+        return STATUS_INVALID_DEVICE_STATE;
+
+    const ULONG64 relative = Request->Address - Context->TargetRangeBaseVa;
+    const ULONG pageIndex = (ULONG)(relative / SVM_GUEST_PAGE_SIZE);
+    const ULONG pageOffset = (ULONG)(relative & (SVM_GUEST_PAGE_SIZE - 1));
+    if (pageIndex >= Context->TargetRangeMappedPageCount ||
+        pageIndex >= Context->TargetRangePageCount ||
+        pageOffset > (SVM_GUEST_PAGE_SIZE - sizeof(ULONG)) ||
+        Context->TargetRangePages[pageIndex].ShadowPage == nullptr ||
+        Request->ExpectedOriginalValue != Context->RangeTestExpectedValue)
+        return STATUS_INVALID_PARAMETER;
+
+    volatile ULONG* original = (volatile ULONG*)(
+        (PUCHAR)Context->TargetRangeSystemVa +
+        ((SIZE_T)pageIndex * SVM_GUEST_PAGE_SIZE) + pageOffset);
+    volatile ULONG* shadow = (volatile ULONG*)(
+        (PUCHAR)Context->TargetRangePages[pageIndex].ShadowPage + pageOffset);
+
+    const ULONG originalBefore = *original;
+    if (originalBefore != Request->ExpectedOriginalValue)
+        return STATUS_REVISION_MISMATCH;
+
+    *shadow = Request->ReplacementValue;
+    KeMemoryBarrier();
+
+    const ULONG shadowAfter = *shadow;
+    const ULONG originalAfter = *original;
+    if (shadowAfter != Request->ReplacementValue ||
+        originalAfter != Request->ExpectedOriginalValue)
+    {
+        SVM_EVENT("[SVM][NPT][SHADOW-WRITE][FAIL] PID=%lu GVA=0x%llX Original=%lu Shadow=%lu ExpectedOriginal=%lu Replacement=%lu\\n",
+            Request->ProcessId, (unsigned long long)Request->Address,
+            originalAfter, shadowAfter, Request->ExpectedOriginalValue,
+            Request->ReplacementValue);
+        return STATUS_DATA_ERROR;
+    }
+
+    SVM_EVENT("[SVM][NPT][SHADOW-WRITE] PASS PID=%lu GVA=0x%llX Original=%lu Shadow=%lu; Original page untouched\\n",
+        Request->ProcessId, (unsigned long long)Request->Address,
+        originalAfter, shadowAfter);
+    return STATUS_SUCCESS;
+}
+
 // Re-enter the same Guest exactly once after an NPT write fault has been
 // resolved. The VMCB RIP is intentionally left at the faulting instruction;
 // TlbControl=1 forces a fresh translation after the NPT leaf becomes writable.
@@ -3094,7 +3154,7 @@ static NTSTATUS DispatchDeviceControl(
     ULONG inputLength =
         stack->Parameters.DeviceIoControl.InputBufferLength;
     SVM_PROCESS_VALUE_REQUEST processRequest = {};
-    SVM_PROCESS_RANGE_REQUEST processRangeRequest = {};
+    SVM_PROCESS_RANGE_REQUEST processRangeRequest = {};\n    SVM_SHADOW_WRITE_REQUEST shadowWriteRequest = {};
 
     NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
     ULONG_PTR information = 0;
@@ -3248,6 +3308,14 @@ static NTSTATUS DispatchDeviceControl(
             }
         }
     }
+    else if (controlCode == IOCTL_SVM_WRITE_SHADOW_VALUE)
+    {
+        if (g_ProcessorContextCount == 0 || SVM_SVM_ONLY_MODE)
+            status = STATUS_DEVICE_NOT_READY;
+        else
+            status = WriteMappedShadowValue(
+                &shadowWriteRequest, &g_ProcessorContexts[0]);
+    }
     else if (controlCode == IOCTL_SVM_RUN_PROCESS_RANGE_TEST)
     {
         PSVM_PROCESSOR_CONTEXT rangeContext =
@@ -3300,7 +3368,30 @@ static NTSTATUS DispatchDeviceControl(
             const SVM_PROCESSOR_CONTEXT* nptContext = &g_ProcessorContexts[0];
             if (nptContext->VmrunExecuted)
                 result->NptTestExecuted = 1;
-            if (nptContext->DualReadTestEnabled && nptContext->VmrunPassed)
+            if (controlCode == IOCTL_SVM_WRITE_SHADOW_VALUE &&
+                nptContext->TargetRangeSystemVa != nullptr &&
+                nptContext->RangeTestEnabled)
+            {
+                const ULONG64 relative = shadowWriteRequest.Address -
+                    nptContext->TargetRangeBaseVa;
+                const ULONG pageIndex = (ULONG)(relative / SVM_GUEST_PAGE_SIZE);
+                const ULONG pageOffset = (ULONG)(relative & (SVM_GUEST_PAGE_SIZE - 1));
+                if (pageIndex < nptContext->TargetRangeMappedPageCount &&
+                    nptContext->TargetRangePages[pageIndex].ShadowPage != nullptr)
+                {
+                    result->OriginalValue = *(volatile ULONG*)(
+                        (PUCHAR)nptContext->TargetRangeSystemVa +
+                        ((SIZE_T)pageIndex * SVM_GUEST_PAGE_SIZE) + pageOffset);
+                    result->ShadowWriteValue = *(volatile ULONG*)(
+                        (PUCHAR)nptContext->TargetRangePages[pageIndex].ShadowPage +
+                        pageOffset);
+                    result->GuestReadValue = result->ShadowWriteValue;
+                    result->NptTestPassed =
+                        (result->OriginalValue == shadowWriteRequest.ExpectedOriginalValue &&
+                         result->ShadowWriteValue == shadowWriteRequest.ReplacementValue) ? 1 : 0;
+                }
+            }
+            else if (nptContext->DualReadTestEnabled && nptContext->VmrunPassed)
             {
                 // The process MDL is released before the IOCTL result is copied;
                 // report the host-side Original value captured during Guest exit.
