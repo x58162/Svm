@@ -2146,6 +2146,8 @@ static NTSTATUS WriteMappedShadowValue(
         Context->TargetRangeMdl == nullptr ||
         Context->TargetRangeSystemVa == nullptr ||
         !Context->RangeTestEnabled ||
+        Context->GuestMemory.CodePage == nullptr ||
+        !Context->GuestMemory.GuestPayloadVerified ||
         Request->Address != Context->RangeTestAddress ||
         Request->Address < Context->TargetRangeBaseVa ||
         (Request->Address & (sizeof(ULONG) - 1)) != 0)
@@ -2186,7 +2188,16 @@ static NTSTATUS WriteMappedShadowValue(
         return STATUS_DATA_ERROR;
     }
 
-    SVM_EVENT("[SVM][NPT][SHADOW-WRITE] PASS PID=%lu GVA=0x%llX Original=%lu Shadow=%lu; Original page untouched\\n",
+    // Keep the bounded Guest test payload in sync with the newly selected
+    // Shadow value so its later read/write/read verification uses this value.
+    Context->RangeTestReplacementValue = Request->ReplacementValue;
+    RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 22,
+        &Request->ReplacementValue, sizeof(Request->ReplacementValue));
+    RtlCopyMemory((PUCHAR)Context->GuestMemory.CodePage + 30,
+        &Request->ReplacementValue, sizeof(Request->ReplacementValue));
+    KeMemoryBarrier();
+
+    SVM_EVENT("[SVM][NPT][SHADOW-WRITE] PASS PID=%lu GVA=0x%llX Original=%lu Shadow=%lu; Guest payload synchronized; Original page untouched\\n",
         Request->ProcessId, (unsigned long long)Request->Address,
         originalAfter, shadowAfter);
     return STATUS_SUCCESS;
