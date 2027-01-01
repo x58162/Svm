@@ -2275,6 +2275,13 @@ NTSTATUS RunGuestReentryOnce(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
     KeMemoryBarrier();
 
     const ULONG64 hostCr2 = __readcr2();
+    // A pair of volatile sentinels brackets the caller's stack frame across
+    // VMRUN. Guest execution uses its own mapped stack; these values must
+    // remain unchanged when the assembly transition returns to the host.
+    volatile ULONG64 hostStackCanary[2] = {
+        0x53564D484F535431ULL,
+        0x53564D484F535432ULL
+    };
     BOOLEAN hsaveWritten = FALSE, eferWritten = FALSE;
     BOOLEAN vmrunWrapperEntered = FALSE;
     NTSTATUS entryException = STATUS_SUCCESS;
@@ -2302,6 +2309,13 @@ NTSTATUS RunGuestReentryOnce(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
 
         vmrunWrapperEntered = TRUE;
         SvmVmrunInstructionRaw(vmcbPa, hostCr2, hostStateVmcbPa);
+        if (hostStackCanary[0] != 0x53564D484F535431ULL ||
+            hostStackCanary[1] != 0x53564D484F535432ULL)
+        {
+            DbgPrint("[SVM][VMRUN][HOST-CONTEXT][FAIL] Host stack canary changed across VMRUN\\n");
+            ExRaiseStatus(STATUS_DATA_ERROR);
+        }
+        DbgPrint("[SVM][VMRUN][HOST-CONTEXT] Stack canary PASS; host call frame survived VMRUN\\n");
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
