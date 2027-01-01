@@ -40,6 +40,9 @@
 #define IOCTL_SVM_UNMAP_PROCESS_RANGE \
     CTL_CODE(FILE_DEVICE_UNKNOWN, 0x807, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
 
+#define IOCTL_SVM_WRITE_SHADOW_VALUE \
+    CTL_CODE(FILE_DEVICE_UNKNOWN, 0x808, METHOD_BUFFERED, FILE_READ_ACCESS | FILE_WRITE_ACCESS)
+
 // Snapshot and map a bounded user-process range into the isolated Guest.
 // This IOCTL prepares mappings only; it does not execute VMRUN.
 #define SVM_PROCESS_RANGE_MAX_PAGES 16
@@ -66,6 +69,16 @@ typedef struct _SVM_PROCESS_VALUE_REQUEST
     ULONG ExpectedValue;
     ULONG ReplacementValue;
 } SVM_PROCESS_VALUE_REQUEST, *PSVM_PROCESS_VALUE_REQUEST;
+
+// Write one aligned 32-bit value only into the private Shadow page of an
+// already mapped, explicitly selected process address. Original memory is read-only.
+typedef struct _SVM_SHADOW_WRITE_REQUEST
+{
+    ULONG ProcessId;
+    ULONG ExpectedOriginalValue;
+    ULONG64 Address;
+    ULONG ReplacementValue;
+} SVM_SHADOW_WRITE_REQUEST, *PSVM_SHADOW_WRITE_REQUEST;
 
 #define SVM_VMCB_SIZE       0x1000
 #define SVM_VMCB_ALIGNMENT  0x1000
