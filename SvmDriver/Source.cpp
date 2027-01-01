@@ -3154,7 +3154,8 @@ static NTSTATUS DispatchDeviceControl(
     ULONG inputLength =
         stack->Parameters.DeviceIoControl.InputBufferLength;
     SVM_PROCESS_VALUE_REQUEST processRequest = {};
-    SVM_PROCESS_RANGE_REQUEST processRangeRequest = {};\n    SVM_SHADOW_WRITE_REQUEST shadowWriteRequest = {};
+    SVM_PROCESS_RANGE_REQUEST processRangeRequest = {};
+    SVM_SHADOW_WRITE_REQUEST shadowWriteRequest = {};
 
     NTSTATUS status = STATUS_INVALID_DEVICE_REQUEST;
     ULONG_PTR information = 0;
@@ -3166,7 +3167,8 @@ static NTSTATUS DispatchDeviceControl(
         controlCode != IOCTL_SVM_RUN_PROCESS_VALUE &&
         controlCode != IOCTL_SVM_MAP_PROCESS_RANGE &&
         controlCode != IOCTL_SVM_UNMAP_PROCESS_RANGE &&
-        controlCode != IOCTL_SVM_RUN_PROCESS_RANGE_TEST)
+        controlCode != IOCTL_SVM_RUN_PROCESS_RANGE_TEST &&
+        controlCode != IOCTL_SVM_WRITE_SHADOW_VALUE)
     {
         status = STATUS_INVALID_DEVICE_REQUEST;
         goto Complete;
@@ -3178,7 +3180,9 @@ static NTSTATUS DispatchDeviceControl(
          inputLength < sizeof(SVM_PROCESS_VALUE_REQUEST)) ||
         ((controlCode == IOCTL_SVM_MAP_PROCESS_RANGE ||
           controlCode == IOCTL_SVM_UNMAP_PROCESS_RANGE) &&
-         inputLength < sizeof(SVM_PROCESS_RANGE_REQUEST)))
+         inputLength < sizeof(SVM_PROCESS_RANGE_REQUEST)) ||
+        (controlCode == IOCTL_SVM_WRITE_SHADOW_VALUE &&
+         inputLength < sizeof(SVM_SHADOW_WRITE_REQUEST)))
     {
         status = STATUS_BUFFER_TOO_SMALL;
         goto Complete;
@@ -3195,6 +3199,8 @@ static NTSTATUS DispatchDeviceControl(
     else if (controlCode == IOCTL_SVM_MAP_PROCESS_RANGE ||
         controlCode == IOCTL_SVM_UNMAP_PROCESS_RANGE)
         RtlCopyMemory(&processRangeRequest, Irp->AssociatedIrp.SystemBuffer, sizeof(processRangeRequest));
+    else if (controlCode == IOCTL_SVM_WRITE_SHADOW_VALUE)
+        RtlCopyMemory(&shadowWriteRequest, Irp->AssociatedIrp.SystemBuffer, sizeof(shadowWriteRequest));
 
     status = KeWaitForSingleObject(
         &g_VmcbMutex,
