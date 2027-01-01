@@ -2312,10 +2312,10 @@ NTSTATUS RunGuestReentryOnce(_Inout_ PSVM_PROCESSOR_CONTEXT Context)
         if (hostStackCanary[0] != 0x53564D484F535431ULL ||
             hostStackCanary[1] != 0x53564D484F535432ULL)
         {
-            DbgPrint("[SVM][VMRUN][HOST-CONTEXT][FAIL] Host stack canary changed across VMRUN\\n");
+            DbgPrint("[SVM][VMRUN][HOST-CONTEXT][FAIL] Host stack canary changed across VMRUN\n");
             ExRaiseStatus(STATUS_DATA_ERROR);
         }
-        DbgPrint("[SVM][VMRUN][HOST-CONTEXT] Stack canary PASS; host call frame survived VMRUN\\n");
+        DbgPrint("[SVM][VMRUN][HOST-CONTEXT] Stack canary PASS; host call frame survived VMRUN\n");
     }
     __except (EXCEPTION_EXECUTE_HANDLER)
     {
