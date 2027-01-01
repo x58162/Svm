@@ -335,7 +335,7 @@ bool WriteSelectedShadowValue(){
  int row=ListView_GetNextItem(hList,-1,LVNI_SELECTED);
  if(row<0||(size_t)row>=hits.size()){Status(L"先選取已映射的地址結果");return false;}
  if(!nptRangeMapped||nptMappedPid!=targetPid||nptMappedAddress!=hits[row].address){
-  Status(L"請先選取目前已映射的同一地址，再執行「寫入 Shadow」。");return false;
+  Status(L"請先選取目前已映射的同一地址，再執行「寫入並驗證」。");return false;
  }
  wchar_t text[128]{};GetWindowTextW(hWrite,text,128);wchar_t* end=nullptr;
  unsigned long replacement=wcstoul(text,&end,0);
@@ -358,14 +358,13 @@ bool WriteSelectedShadowValue(){
    <<L"；Guest Shadow="<<result.ShadowWriteValue
    <<L"。只修改私有 Shadow 頁，Original 未回寫。";
   Status(message.str());
- }else{
-  std::wostringstream message;
-  message<<L"Shadow 寫入未通過：Win32="<<error<<L"；Original="<<result.OriginalValue
-   <<L"；Shadow="<<result.ShadowWriteValue<<L"；ExpectedOriginal="<<nptMappedOriginalValue
-   <<L"；Replacement="<<replacement<<L"。";
-  Status(message.str());
   return true;
  }
+ std::wostringstream message;
+ message<<L"Shadow 寫入未通過：Win32="<<error<<L"；Original="<<result.OriginalValue
+  <<L"；Shadow="<<result.ShadowWriteValue<<L"；ExpectedOriginal="<<nptMappedOriginalValue
+  <<L"；Replacement="<<replacement<<L"。";
+ Status(message.str());
  return false;
 }
 void UnmapSelectedPageFromNpt(){
